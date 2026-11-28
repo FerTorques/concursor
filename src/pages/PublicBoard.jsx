@@ -4,7 +4,7 @@ import { Navbar } from '../components/Navbar';
 import { StatCounters } from '../components/StatCounters';
 import { CargoCard } from '../components/CargoCard';
 import { CargoDetailModal } from '../components/CargoDetailModal';
-import { getReglasForTipo } from '../lib/normativeRules';
+import { getReglasForTipo, getEtapaMeta } from '../lib/normativeRules';
 import { playChime } from '../lib/sound';
 import {
   Search,
@@ -77,6 +77,9 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
     [cargos, targetConcurso]
   );
 
+  const activeEtapaId = targetConcurso?.etapa_activa || reglas.etapas[0]?.id || 'traslado';
+  const activeEtapaMeta = getEtapaMeta(activeEtapaId);
+
   const isClosed = targetConcurso?.estado === 'cerrado';
   const TipoIcon = getTipoIcon(reglas.tipoId);
 
@@ -122,8 +125,13 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
 
   const filteredCargos = useMemo(() => {
     return cargos.filter((c) => {
-      if (selectedEstado !== 'todos' && c.estado !== selectedEstado) {
-        return false;
+      if (selectedEstado !== 'todos') {
+        const isEtapaFilter = reglas.etapas.some((et) => et.id === selectedEstado);
+        if (isEtapaFilter) {
+          if (c.concurso_asignacion !== selectedEstado || c.estado === 'disponible') return false;
+        } else if (c.estado !== selectedEstado) {
+          return false;
+        }
       }
       if (selectedRegion !== 'todas' && c.region !== selectedRegion) {
         return false;
@@ -233,10 +241,13 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                 </span>
                 <span>
                   <span className="text-sky-300 font-black uppercase tracking-wider mr-1.5 sm:mr-2">
-                    {reglas.label}
+                    {reglas.etapas.length > 1 ? 'CONCURSO ACTIVO:' : ''}
                   </span>
-                  <span className="text-slate-200 font-semibold text-xs sm:text-sm">
-                    {reglas.permiteReservas ? '(Con reservas)' : '(Sin reservas)'}
+                  <span className="text-white font-extrabold">
+                    {activeEtapaMeta.label}
+                  </span>
+                  <span className="text-slate-200 font-semibold text-xs sm:text-sm ml-1.5">
+                    {activeEtapaMeta.permiteReservas ? '(Con reservas)' : '(Sin reservas)'}
                   </span>
                 </span>
               </div>
@@ -347,8 +358,15 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
               {[
                 { id: 'todos', label: 'Todos', icon: Layers },
                 { id: 'disponible', label: 'Disponibles', icon: CheckCircle2, color: 'text-emerald-400' },
-                { id: 'asignada', label: 'Adjudicadas', icon: TipoIcon, color: 'text-sky-400' },
-                ...(reglas.permiteReservas
+                ...(reglas.etapas.length > 1
+                  ? reglas.etapas.map((et) => ({
+                      id: et.id,
+                      label: et.shortLabel,
+                      icon: getTipoIcon(et.id),
+                      color: 'text-sky-400'
+                    }))
+                  : [{ id: 'asignada', label: 'Adjudicadas', icon: TipoIcon, color: 'text-sky-400' }]),
+                ...(reglas.anyEtapaPermiteReservas
                   ? [{ id: 'reservada', label: 'Con Reserva', icon: UserCheck, color: 'text-rose-400' }]
                   : []),
                 { id: 'no_habilitada', label: 'No Habilitadas', icon: Ban, color: 'text-slate-400' }
@@ -427,6 +445,7 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                   <th className="p-3">Localidad</th>
                   <th className="p-3">Región</th>
                   <th className="p-3">Estado</th>
+                  <th className="p-3">Etapa</th>
                   <th className="p-3">Titular</th>
                   <th className="p-3">Reserva</th>
                 </tr>
@@ -474,6 +493,15 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                             ? 'RESERVADA'
                             : 'No Habilitada'}
                         </span>
+                      </td>
+                      <td className="p-3 whitespace-nowrap">
+                        {cargo.concurso_asignacion ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-950 text-sky-300 border border-sky-500/50">
+                            {getEtapaMeta(cargo.concurso_asignacion).shortLabel}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 font-mono text-[11px]">—</span>
+                        )}
                       </td>
                       <td className="p-3 font-mono text-amber-200 truncate max-w-[160px]">
                         {cargo.titular_nombre || '—'}

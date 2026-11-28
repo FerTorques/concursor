@@ -1,4 +1,5 @@
 import React from 'react';
+import { getEtapaMeta } from '../lib/normativeRules';
 import { 
   MapPin, 
   Clock, 
@@ -8,7 +9,9 @@ import {
   Sparkles, 
   ShieldAlert,
   ArrowRightLeft,
-  GraduationCap
+  GraduationCap,
+  TrendingUp,
+  Briefcase
 } from 'lucide-react';
 
 export function CargoCard({ 
@@ -175,22 +178,32 @@ export function CargoCard({
         </div>
       )}
 
-      {/* Indicador del concurso en el que se asignó */}
-      {(estado === 'asignada' || estado === 'reservada') && concurso_asignacion && (
-        <div className="mb-2">
-          {concurso_asignacion === 'traslado' ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-500/60 shadow-sm">
-              <ArrowRightLeft className="w-3.5 h-3.5 text-sky-400" />
-              Concurso de Traslado Definitivo
+      {/* Indicador de la etapa/concurso en que se asignó */}
+      {(estado === 'asignada' || estado === 'reservada') && concurso_asignacion && (() => {
+        const meta = getEtapaMeta(concurso_asignacion);
+        const colorMap = {
+          sky: 'bg-sky-950 text-sky-300 border-sky-500/60',
+          purple: 'bg-purple-950 text-purple-300 border-purple-500/60',
+          rose: 'bg-rose-950 text-rose-300 border-rose-500/60',
+          amber: 'bg-amber-950 text-amber-300 border-amber-500/60'
+        };
+        return (
+          <div className="mb-2">
+            <span className={`inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full border shadow-sm ${colorMap[meta.color] || colorMap.sky}`}>
+              {meta.id === 'ingreso' ? (
+                <GraduationCap className="w-3.5 h-3.5" />
+              ) : meta.id === 'traslado_directores' ? (
+                <Briefcase className="w-3.5 h-3.5" />
+              ) : meta.id === 'ascenso_jerarquia' ? (
+                <TrendingUp className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+              )}
+              {meta.label}
             </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full bg-purple-950 text-purple-300 border border-purple-500/60 shadow-sm">
-              <GraduationCap className="w-3.5 h-3.5 text-purple-400" />
-              Concurso de Ingreso a la Docencia
-            </span>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {(estado === 'asignada' || estado === 'reservada') && (
         <div className={`mt-2 p-2.5 rounded-lg border flex flex-col gap-1.5 ${
@@ -244,9 +257,9 @@ export function CargoCard({
             )}
             {estado === 'asignada' && (
               <>
-                {concurso_asignacion === 'traslado' ? (
+                {!getEtapaMeta(concurso_asignacion).permiteReservas ? (
                   <span className="text-[11px] font-semibold text-sky-300 bg-sky-950/80 px-2.5 py-2 sm:px-2 sm:py-1 rounded border border-sky-800">
-                    Sin reserva (Traslado)
+                    Sin reserva ({getEtapaMeta(concurso_asignacion).shortLabel})
                   </span>
                 ) : (
                   <button

@@ -4,6 +4,8 @@ import { INITIAL_CARGOS } from '../data/initialData';
 import {
   TIPOS_CONCURSO_FALLBACK,
   getReglasForTipo,
+  getEtapasForTipo,
+  getEtapaMeta,
   normalizeTipoId
 } from '../lib/normativeRules';
 
@@ -20,26 +22,14 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 const DEFAULT_LOCAL_CONCURSOS = [
   {
-    id: 'local-traslado-55',
-    tipo_id: 'traslado_comun',
-    titulo: 'Concurso de Traslados y Reincorporaciones N° 55',
+    id: 'local-acto-comun-55-47',
+    tipo_id: 'acto_comun',
+    titulo: 'Concurso de Traslados N° 55 e Ingreso a la Docencia N° 47',
     anio: 2026,
     estado: 'activo',
-    descripcion: 'Concurso de Traslado Definitivo para Cargos Bibliotecarios. Ley 647-E Art. 266.',
-    slug: 'traslado-n55-2026',
-    cerrado_at: null,
-    cerrado_by: null,
-    stats_cierre: null,
-    created_at: new Date().toISOString()
-  },
-  {
-    id: 'local-ingreso-47',
-    tipo_id: 'ingreso',
-    titulo: 'Concurso de Ingreso a la Docencia N° 47',
-    anio: 2026,
-    estado: 'activo',
-    descripcion: 'Concurso de Ingreso a la Docencia para Cargos Bibliotecarios. Ley 647-E Art. 266.',
-    slug: 'ingreso-n47-2026',
+    etapa_activa: 'traslado',
+    descripcion: 'Cargos Bibliotecarios • Ley 647-E Art. 266 • Junta de Clasificación de Bibliotecas',
+    slug: 'traslado-55-ingreso-47-2026',
     cerrado_at: null,
     cerrado_by: null,
     stats_cierre: null,
@@ -94,7 +84,7 @@ const toSupabasePayload = (cargo, { includeValidUuid = false } = {}) => {
   return payload;
 };
 
-export function computeConcursoStats(cargosList = [], tipoId = 'traslado_comun') {
+export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
   const total = cargosList.length;
   let disponibles = 0;
   let asignadas = 0;
@@ -103,20 +93,27 @@ export function computeConcursoStats(cargosList = [], tipoId = 'traslado_comun')
   let asignadasTraslado = 0;
   let asignadasIngreso = 0;
   let reservadasIngreso = 0;
+  let asignadasTrasladoDirectores = 0;
+  let asignadasAscenso = 0;
 
   for (const c of cargosList) {
+    const etapa = c.concurso_asignacion;
     if (c.estado === 'disponible') {
       disponibles++;
     } else if (c.estado === 'asignada') {
       asignadas++;
-      if (c.concurso_asignacion === 'traslado' || normalizeTipoId(tipoId) === 'traslado_comun') {
+      if (etapa === 'traslado' || etapa === 'traslado_comun') {
         asignadasTraslado++;
-      } else {
+      } else if (etapa === 'ingreso') {
         asignadasIngreso++;
+      } else if (etapa === 'traslado_directores') {
+        asignadasTrasladoDirectores++;
+      } else if (etapa === 'ascenso_jerarquia') {
+        asignadasAscenso++;
       }
     } else if (c.estado === 'reservada') {
       reservadas++;
-      if (c.concurso_asignacion === 'traslado') {
+      if (etapa === 'traslado' || etapa === 'traslado_comun') {
         asignadasTraslado++;
       } else {
         asignadasIngreso++;
@@ -144,7 +141,9 @@ export function computeConcursoStats(cargosList = [], tipoId = 'traslado_comun')
     cupoRestanteTraslado,
     isCupoTrasladoAlcanzado,
     asignadasIngreso,
-    reservadasIngreso
+    reservadasIngreso,
+    asignadasTrasladoDirectores,
+    asignadasAscenso
   };
 }
 
@@ -212,17 +211,23 @@ export function CargosProvider({ children }) {
   const resolvedActiveConcursoId = activeConcursoObj?.id || '';
 
   // Tipo y reglas del concurso activo
-  const activeTipoId = activeConcursoObj?.tipo_id || 'traslado_comun';
+  const activeTipoId = activeConcursoObj?.tipo_id || 'acto_comun';
+  const etapasActivas = useMemo(() => getEtapasForTipo(activeTipoId), [activeTipoId]);
+  const activeEtapa = useMemo(() => {
+    const savedEtapa = activeConcursoObj?.etapa_activa;
+    if (savedEtapa && etapasActivas.some((e) => e.id === savedEtapa)) {
+      return savedEtapa;
+    }
+    return etapasActivas[0]?.id || 'traslado';
+  }, [activeConcursoObj, etapasActivas]);
+
   const reglasActivas = useMemo(
-    () => getReglasForTipo(activeTipoId, tiposConcurso),
-    [activeTipoId, tiposConcurso]
+    () => getReglasForTipo(activeTipoId, tiposConcurso, activeEtapa),
+    [activeTipoId, tiposConcurso, activeEtapa]
   );
 
-  // Compatibilidad legacy: 'traslado' | 'ingreso' | tipo_id
-  const activeConcursoLegacy = useMemo(() => {
-    if (activeTipoId === 'traslado_comun') return 'traslado';
-    return activeTipoId;
-  }, [activeTipoId]);
+  // Compatibilidad legacy: devuelve la etapa activa ('traslado' | 'ingreso' | 'traslado_directores' | 'ascenso_jerarquia')
+  const activeConcursoLegacy = activeEtapa;
 
   // Operador actual y permisos
   const operadorActual = useMemo(() => {
@@ -314,12 +319,53 @@ export function CargosProvider({ children }) {
     [usingSupabase]
   );
 
+  // Cambiar etapa operativa dentro del concurso activo
+  const setActiveEtapa = useCallback(
+    async (etapaId, concursoIdOverride = null) => {
+      const targetId = concursoIdOverride || resolvedActiveConcursoId;
+      if (!targetId || !etapaId) return;
+
+      const updatedConcursos = concursosRef.current.map((c) =>
+        c.id === targetId ? { ...c, etapa_activa: etapaId } : c
+      );
+      setConcursos(updatedConcursos);
+
+      if (!usingSupabase) {
+        try {
+          localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updatedConcursos));
+          if (broadcastRef.current) {
+            broadcastRef.current.postMessage({
+              type: 'CONCURSOS_UPDATE',
+              payload: { concursos: updatedConcursos }
+            });
+          }
+        } catch {
+          // Ignorar
+        }
+      } else if (supabase) {
+        try {
+          await supabase
+            .from('concursos')
+            .update({ etapa_activa: etapaId })
+            .eq('id', targetId);
+        } catch (e) {
+          console.warn('No se pudo actualizar etapa_activa en Supabase:', e);
+        }
+      }
+    },
+    [resolvedActiveConcursoId, usingSupabase]
+  );
+
   // Setter compatible con llamadas legacy ('traslado' | 'ingreso' | UUID)
   const setActiveConcurso = useCallback(
     async (valueOrId) => {
       const byId = concursosRef.current.find((c) => c.id === valueOrId);
       if (byId) {
         return setActiveConcursoId(byId.id);
+      }
+      // Si coincide con una etapa del concurso activo, cambiar de etapa
+      if (etapasActivas.some((e) => e.id === valueOrId)) {
+        return setActiveEtapa(valueOrId);
       }
       const normalized = normalizeTipoId(valueOrId);
       const byTipo =
@@ -329,7 +375,7 @@ export function CargosProvider({ children }) {
         return setActiveConcursoId(byTipo.id);
       }
     },
-    [setActiveConcursoId]
+    [setActiveConcursoId, etapasActivas, setActiveEtapa]
   );
 
   // BroadcastChannel local
@@ -610,11 +656,15 @@ export function CargosProvider({ children }) {
     [getCargosByConcurso, resolvedActiveConcursoId]
   );
 
-  // Aspirantes del concurso activo actual
+  // Aspirantes del concurso activo actual (filtrados por etapa si tienen etapa asignada)
   const aspirantes = useMemo(() => {
     if (!resolvedActiveConcursoId) return [];
-    return aspirantesAll.filter((a) => a.concurso_id === resolvedActiveConcursoId);
-  }, [aspirantesAll, resolvedActiveConcursoId]);
+    return aspirantesAll.filter(
+      (a) =>
+        a.concurso_id === resolvedActiveConcursoId &&
+        (!a.etapa || a.etapa === activeEtapa)
+    );
+  }, [aspirantesAll, resolvedActiveConcursoId, activeEtapa]);
 
   const getStatsForConcurso = useCallback(
     (concursoId, tipoId) => {
@@ -704,7 +754,6 @@ export function CargosProvider({ children }) {
         return false;
       }
 
-      const reglas = getReglasForTipo(concursoObj?.tipo_id || activeTipoId, tiposConcurso);
       let targetConcursoAsignacion =
         updateData.concurso_asignacion !== undefined
           ? updateData.concurso_asignacion
@@ -715,12 +764,13 @@ export function CargosProvider({ children }) {
       if (targetEstado === 'disponible') {
         targetConcursoAsignacion = null;
       } else if ((targetEstado === 'asignada' || targetEstado === 'reservada') && !targetConcursoAsignacion) {
-        targetConcursoAsignacion = activeConcursoLegacy;
+        targetConcursoAsignacion = activeEtapa;
       }
 
-      // Validar reservas según reglas del tipo de concurso
-      if (targetEstado === 'reservada' && !reglas.permiteReservas) {
-        setError(`El tipo "${reglas.label}" no admite reservas.`);
+      // Validar reservas según la etapa de asignación del cargo
+      const etapaMeta = getEtapaMeta(targetConcursoAsignacion || activeEtapa);
+      if (targetEstado === 'reservada' && !etapaMeta.permiteReservas) {
+        setError(`La etapa "${etapaMeta.label}" no admite reservas.`);
         return false;
       }
 
@@ -1031,6 +1081,7 @@ export function CargosProvider({ children }) {
     async ({ tipo_id, titulo, anio, estado = 'activo', descripcion = '' }) => {
       const cleanTitulo = (titulo || '').trim();
       if (!cleanTitulo) throw new Error('El título del concurso es obligatorio');
+      const primeraEtapa = getEtapasForTipo(tipo_id)[0]?.id || null;
 
       if (usingSupabase && supabase) {
         const { data, error: insErr } = await supabase
@@ -1040,6 +1091,7 @@ export function CargosProvider({ children }) {
             titulo: cleanTitulo,
             anio: Number(anio) || new Date().getFullYear(),
             estado,
+            etapa_activa: primeraEtapa,
             descripcion: descripcion.trim(),
             created_by: sessionUser?.email || ''
           })
@@ -1065,6 +1117,7 @@ export function CargosProvider({ children }) {
           titulo: cleanTitulo,
           anio: Number(anio) || new Date().getFullYear(),
           estado,
+          etapa_activa: primeraEtapa,
           descripcion: descripcion.trim(),
           slug: `${slugBase}-${anio || new Date().getFullYear()}`,
           cerrado_at: null,
@@ -1141,13 +1194,14 @@ export function CargosProvider({ children }) {
     [usingSupabase, sessionUser, getCargosByConcurso]
   );
 
-  // Importar aspirantes (CSV/TXT) para un concurso
+  // Importar aspirantes (CSV/TXT) para un concurso y etapa opcional
   const importAspirantes = useCallback(
-    async (concursoId, lista) => {
+    async (concursoId, lista, etapa = null) => {
       if (!concursoId || !Array.isArray(lista) || lista.length === 0) return 0;
 
       const cleanRows = lista.map((item) => ({
         concurso_id: concursoId,
+        etapa: etapa || null,
         apellido_nombres: String(item.apellido_nombres || '').trim(),
         dni: String(item.dni || '').replace(/\D/g, ''),
         created_by: sessionUser?.email || ''
@@ -1156,14 +1210,14 @@ export function CargosProvider({ children }) {
       if (usingSupabase && supabase) {
         const { data, error: aspErr } = await supabase
           .from('aspirantes')
-          .upsert(cleanRows, { onConflict: 'concurso_id,dni' })
+          .insert(cleanRows)
           .select();
         if (aspErr) throw aspErr;
 
         if (data) {
           setAspirantesAll((prev) => {
-            const existingKeys = new Set(data.map((d) => `${d.concurso_id}:${d.dni}`));
-            const filtered = prev.filter((p) => !existingKeys.has(`${p.concurso_id}:${p.dni}`));
+            const existingKeys = new Set(data.map((d) => `${d.concurso_id}:${d.etapa || ''}:${d.dni}`));
+            const filtered = prev.filter((p) => !existingKeys.has(`${p.concurso_id}:${p.etapa || ''}:${p.dni}`));
             return [...filtered, ...data].sort((a, b) =>
               a.apellido_nombres.localeCompare(b.apellido_nombres)
             );
@@ -1177,8 +1231,8 @@ export function CargosProvider({ children }) {
           created_at: new Date().toISOString()
         }));
         setAspirantesAll((prev) => {
-          const newKeys = new Set(withIds.map((d) => `${d.concurso_id}:${d.dni}`));
-          const kept = prev.filter((p) => !newKeys.has(`${p.concurso_id}:${p.dni}`));
+          const newKeys = new Set(withIds.map((d) => `${d.concurso_id}:${d.etapa || ''}:${d.dni}`));
+          const kept = prev.filter((p) => !newKeys.has(`${p.concurso_id}:${p.etapa || ''}:${p.dni}`));
           const merged = [...kept, ...withIds].sort((a, b) =>
             a.apellido_nombres.localeCompare(b.apellido_nombres)
           );
@@ -1370,6 +1424,9 @@ export function CargosProvider({ children }) {
     activeConcursoId: resolvedActiveConcursoId,
     setActiveConcursoId,
     activeConcursoObj,
+    etapasActivas,
+    activeEtapa,
+    setActiveEtapa,
     reglasActivas,
     // Compatibilidad legacy
     activeConcurso: activeConcursoLegacy,

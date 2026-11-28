@@ -10,7 +10,7 @@ import { NuevoConcursoModal } from '../components/NuevoConcursoModal';
 import { AspirantesImportModal } from '../components/AspirantesImportModal';
 import { OperadoresPanel } from '../components/OperadoresPanel';
 import { AdminLogin } from '../components/AdminLogin';
-import { getTipoConcursoMeta } from '../lib/normativeRules';
+import { getTipoConcursoMeta, getEtapaMeta } from '../lib/normativeRules';
 import { playChime } from '../lib/sound';
 import {
   RotateCcw,
@@ -61,6 +61,9 @@ export function AdminDashboard({ onNavigate }) {
     concursos,
     setActiveConcursoId,
     activeConcursoObj,
+    etapasActivas,
+    activeEtapa,
+    setActiveEtapa,
     reglasActivas,
     getStatsForConcurso,
     userRole,
@@ -172,8 +175,9 @@ export function AdminDashboard({ onNavigate }) {
       }
       setQuickActionState({ isOpen: true, cargo, actionType: 'asignar' });
     } else if (action === 'reservar') {
-      if (!reglasActivas.permiteReservas) {
-        showNotice(`Los cargos de ${reglasActivas.label} no admiten reservas reglamentariamente.`);
+      const cargoEtapaMeta = getEtapaMeta(cargo.concurso_asignacion || activeEtapa);
+      if (!cargoEtapaMeta.permiteReservas) {
+        showNotice(`Los cargos adjudicados en ${cargoEtapaMeta.label} no admiten reservas reglamentariamente.`);
         return;
       }
       setQuickActionState({ isOpen: true, cargo, actionType: 'reservar' });
@@ -200,7 +204,7 @@ export function AdminDashboard({ onNavigate }) {
     if (actionType === 'asignar') {
       updateCargo(cargoId, {
         estado: 'asignada',
-        concurso_asignacion: concurso_asignacion || reglasActivas.tipoId,
+        concurso_asignacion: concurso_asignacion || activeEtapa,
         titular_nombre: nombre || 'Aspirante Titular',
         titular_dni: dni
       });
@@ -525,6 +529,58 @@ export function AdminDashboard({ onNavigate }) {
               );
             })}
           </div>
+
+          {/* Selector de Etapa Activa cuando el Acto tiene 2 etapas sobre la misma lista */}
+          {!isClosed && etapasActivas.length > 1 && (
+            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-sky-400 block">
+                Etapa en Operación (misma lista de cargos):
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {etapasActivas.map((et) => {
+                  const isEtapaActive = activeEtapa === et.id;
+                  const EtIcon = getTipoIcon(et.id);
+                  return (
+                    <button
+                      key={et.id}
+                      type="button"
+                      onClick={() => setActiveEtapa(et.id)}
+                      className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                        isEtapaActive
+                          ? 'bg-sky-950/70 border-sky-400 ring-2 ring-sky-400/30 shadow-lg'
+                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`p-2 rounded-lg ${
+                            isEtapaActive ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <EtIcon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-extrabold text-white text-xs sm:text-sm truncate">
+                            {et.label}
+                          </h4>
+                          <span className="text-[11px] text-sky-300 block truncate">
+                            {et.subtitle}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-black uppercase flex-shrink-0 ${
+                          isEtapaActive ? 'bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {isEtapaActive ? 'ACTIVA' : 'SELECCIONAR'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Banner informativo */}
           {isClosed ? (

@@ -1,19 +1,36 @@
 /**
  * Motor de Reglas Normativas para el Concurso Docente / Bibliotecario
  * Ley 647-E Art. 266 - Provincia del Chaco
- * 
- * Aplica automáticamente:
- * 1. Exclusión / Desafectación (RES-2026-4798)
- * 2. Inclusión de nuevas vacantes (RES-2026-4409)
- * 3. Rectificación de regiones (RES-2026-4409)
- * 
- * Además define los metadatos y reglas operativas por tipo de concurso.
  */
 
 export const TIPOS_CONCURSO_FALLBACK = [
   {
+    id: 'acto_comun',
+    label: 'Traslado Común e Ingreso a la Docencia',
+    shortLabel: 'Traslado + Ingreso Común',
+    permite_reservas: true,
+    tiene_cupo_porcentaje: true,
+    cupo_porcentaje: 50,
+    color: 'sky',
+    icono: 'arrow-right-left',
+    descripcion: 'Acto unificado sobre una sola lista de cargos: 1° Traslado Común (hasta 50%, sin reservas) y luego Ingreso a la Docencia (vacantes restantes, con reservas).',
+    activo: true
+  },
+  {
+    id: 'acto_jerarquico',
+    label: 'Traslado de Directores Titulares y Ascenso de Jerarquía',
+    shortLabel: 'Traslado Directores + Ascenso',
+    permite_reservas: false,
+    tiene_cupo_porcentaje: false,
+    cupo_porcentaje: null,
+    color: 'amber',
+    icono: 'trending-up',
+    descripcion: 'Acto unificado sobre una sola lista de cargos: 1° Traslado de Directores Titulares y luego Ascenso de Jerarquía (vacantes restantes).',
+    activo: true
+  },
+  {
     id: 'traslado_comun',
-    label: 'Concurso de Traslado Común',
+    label: 'Solo Concurso de Traslado Común',
     shortLabel: 'Traslado Común',
     permite_reservas: false,
     tiene_cupo_porcentaje: true,
@@ -25,31 +42,19 @@ export const TIPOS_CONCURSO_FALLBACK = [
   },
   {
     id: 'ingreso',
-    label: 'Concurso de Ingreso a la Docencia',
+    label: 'Solo Concurso de Ingreso a la Docencia',
     shortLabel: 'Ingreso a la Docencia',
     permite_reservas: true,
     tiene_cupo_porcentaje: false,
     cupo_porcentaje: null,
     color: 'purple',
     icono: 'graduation-cap',
-    descripcion: 'Vacantes restantes después del traslado. Admite reservas de 2° aspirante sobre cargos adjudicados en esta etapa.',
-    activo: true
-  },
-  {
-    id: 'ascenso_jerarquia',
-    label: 'Concurso de Ascenso de Jerarquía',
-    shortLabel: 'Ascenso de Jerarquía',
-    permite_reservas: false,
-    tiene_cupo_porcentaje: false,
-    cupo_porcentaje: null,
-    color: 'amber',
-    icono: 'trending-up',
-    descripcion: 'Concurso para ascenso en la escala jerárquica docente.',
+    descripcion: 'Admite reservas de 2° aspirante sobre cargos adjudicados en esta etapa.',
     activo: true
   },
   {
     id: 'traslado_directores',
-    label: 'Concurso de Traslado de Directores Titulares',
+    label: 'Solo Concurso de Traslado de Directores Titulares',
     shortLabel: 'Traslado de Directores',
     permite_reservas: false,
     tiene_cupo_porcentaje: false,
@@ -58,20 +63,118 @@ export const TIPOS_CONCURSO_FALLBACK = [
     icono: 'briefcase',
     descripcion: 'Traslado exclusivo para directores con carácter titular.',
     activo: true
+  },
+  {
+    id: 'ascenso_jerarquia',
+    label: 'Solo Concurso de Ascenso de Jerarquía',
+    shortLabel: 'Ascenso de Jerarquía',
+    permite_reservas: false,
+    tiene_cupo_porcentaje: false,
+    cupo_porcentaje: null,
+    color: 'amber',
+    icono: 'trending-up',
+    descripcion: 'Concurso para ascenso en la escala jerárquica docente.',
+    activo: true
   }
 ];
 
 /**
- * Normaliza un tipo_id legacy ('traslado' -> 'traslado_comun')
+ * Normaliza un tipo_id legacy
  */
 export function normalizeTipoId(tipoId) {
   if (tipoId === 'traslado') return 'traslado_comun';
-  return tipoId || 'traslado_comun';
+  return tipoId || 'acto_comun';
 }
 
 /**
- * Obtiene la definición completa de un tipo de concurso
+ * Devuelve las etapas operativas que componen un concurso según su tipo_id.
+ * Los actos combinados ('acto_comun', 'acto_jerarquico') tienen 2 etapas sobre la misma lista de cargos.
  */
+export function getEtapasForTipo(tipoId) {
+  const normalized = normalizeTipoId(tipoId);
+  if (normalized === 'acto_comun') {
+    return [
+      {
+        id: 'traslado',
+        label: 'Concurso de Traslado Común',
+        shortLabel: 'Traslado Común',
+        subtitle: 'Hasta 50% de vacantes • Sin reservas',
+        permiteReservas: false,
+        tieneCupoPorcentaje: true,
+        cupoPorcentaje: 50,
+        color: 'sky'
+      },
+      {
+        id: 'ingreso',
+        label: 'Concurso de Ingreso a la Docencia',
+        shortLabel: 'Ingreso a la Docencia',
+        subtitle: 'Vacantes restantes • Con reservas de ingreso',
+        permiteReservas: true,
+        tieneCupoPorcentaje: false,
+        cupoPorcentaje: null,
+        color: 'purple'
+      }
+    ];
+  }
+
+  if (normalized === 'acto_jerarquico') {
+    return [
+      {
+        id: 'traslado_directores',
+        label: 'Concurso de Traslado de Directores Titulares',
+        shortLabel: 'Traslado Directores',
+        subtitle: '1° Etapa • Directores Titulares',
+        permiteReservas: false,
+        tieneCupoPorcentaje: false,
+        cupoPorcentaje: null,
+        color: 'rose'
+      },
+      {
+        id: 'ascenso_jerarquia',
+        label: 'Concurso de Ascenso de Jerarquía',
+        shortLabel: 'Ascenso de Jerarquía',
+        subtitle: '2° Etapa • Vacantes restantes',
+        permiteReservas: false,
+        tieneCupoPorcentaje: false,
+        cupoPorcentaje: null,
+        color: 'amber'
+      }
+    ];
+  }
+
+  // Tipos individuales (1 sola etapa)
+  const meta = getTipoConcursoMeta(normalized);
+  const etapaId = normalized === 'traslado_comun' ? 'traslado' : normalized;
+  return [
+    {
+      id: etapaId,
+      label: meta.label,
+      shortLabel: meta.shortLabel || meta.label,
+      subtitle: meta.permite_reservas ? 'Admite reservas' : 'Sin reservas',
+      permiteReservas: Boolean(meta.permite_reservas),
+      tieneCupoPorcentaje: Boolean(meta.tiene_cupo_porcentaje),
+      cupoPorcentaje: meta.cupo_porcentaje ? Number(meta.cupo_porcentaje) : null,
+      color: meta.color || 'sky'
+    }
+  ];
+}
+
+export function getEtapaMeta(etapaId) {
+  switch (etapaId) {
+    case 'traslado':
+    case 'traslado_comun':
+      return { id: 'traslado', label: 'Traslado Común', shortLabel: 'Traslado', color: 'sky', permiteReservas: false };
+    case 'ingreso':
+      return { id: 'ingreso', label: 'Ingreso a la Docencia', shortLabel: 'Ingreso', color: 'purple', permiteReservas: true };
+    case 'traslado_directores':
+      return { id: 'traslado_directores', label: 'Traslado Directores Titulares', shortLabel: 'Traslado Dir.', color: 'rose', permiteReservas: false };
+    case 'ascenso_jerarquia':
+      return { id: 'ascenso_jerarquia', label: 'Ascenso de Jerarquía', shortLabel: 'Ascenso', color: 'amber', permiteReservas: false };
+    default:
+      return { id: etapaId || 'traslado', label: 'Adjudicada', shortLabel: 'Adjudicada', color: 'sky', permiteReservas: false };
+  }
+}
+
 export function getTipoConcursoMeta(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK) {
   const normalized = normalizeTipoId(tipoId);
   const source = Array.isArray(tiposList) && tiposList.length > 0 ? tiposList : TIPOS_CONCURSO_FALLBACK;
@@ -82,18 +185,20 @@ export function getTipoConcursoMeta(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK)
   );
 }
 
-/**
- * Retorna las reglas operativas derivadas del tipo de concurso
- */
-export function getReglasForTipo(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK) {
+export function getReglasForTipo(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK, activeEtapaId = null) {
+  const etapas = getEtapasForTipo(tipoId);
   const meta = getTipoConcursoMeta(tipoId, tiposList);
+  const currentEtapa = etapas.find((e) => e.id === activeEtapaId) || etapas[0];
   return {
     tipoId: meta.id,
     label: meta.label,
-    permiteReservas: Boolean(meta.permite_reservas),
-    tieneCupoPorcentaje: Boolean(meta.tiene_cupo_porcentaje),
-    cupoPorcentaje: meta.cupo_porcentaje ? Number(meta.cupo_porcentaje) : null,
-    color: meta.color || 'sky',
+    etapas,
+    currentEtapa,
+    permiteReservas: currentEtapa ? currentEtapa.permiteReservas : Boolean(meta.permite_reservas),
+    anyEtapaPermiteReservas: etapas.some((e) => e.permiteReservas),
+    tieneCupoPorcentaje: currentEtapa ? currentEtapa.tieneCupoPorcentaje : Boolean(meta.tiene_cupo_porcentaje),
+    cupoPorcentaje: currentEtapa ? currentEtapa.cupoPorcentaje : (meta.cupo_porcentaje ? Number(meta.cupo_porcentaje) : null),
+    color: currentEtapa?.color || meta.color || 'sky',
     icono: meta.icono || 'arrow-right-left',
     descripcion: meta.descripcion || ''
   };
@@ -123,7 +228,7 @@ export const REGLAS_NORMATIVAS = {
   INCLUSIONES_RES_4409: [
     {
       id: "inc-res-4409-55",
-      orden: 55, // Se le asigna orden o número libre en Región V
+      orden: 55,
       region: "REGION V - Gral. José de San Martín",
       nombre: "Fray Rafael Gobelli",
       bp: "55",
@@ -143,7 +248,7 @@ export const REGLAS_NORMATIVAS = {
     },
     {
       id: "inc-res-4409-234",
-      orden: 204, // Se le asigna orden o número libre en Región X B
+      orden: 204,
       region: "REGION X B - Resistencia",
       nombre: "Evita",
       bp: "234",
@@ -164,11 +269,6 @@ export const REGLAS_NORMATIVAS = {
   ]
 };
 
-/**
- * Aplica las reglas normativas al conjunto de cargos parseados o existentes
- * @param {Array} rawCargos - Lista de cargos extraídos del PDF o cargados
- * @returns {{ cargos: Array, reporte: { exclusiones: number, inclusiones: number, rectificaciones: number, logs: Array } }}
- */
 export function aplicarReglasNormativas(rawCargos) {
   const cargosMap = new Map();
   const logs = [];
@@ -176,7 +276,6 @@ export function aplicarReglasNormativas(rawCargos) {
   let contRectificaciones = 0;
   let contInclusiones = 0;
 
-  // 1. Cargar cargos base en el mapa indexado por 'orden'
   for (const cargo of rawCargos) {
     cargosMap.set(Number(cargo.orden), {
       ...cargo,
@@ -187,7 +286,6 @@ export function aplicarReglasNormativas(rawCargos) {
     });
   }
 
-  // 2. Aplicar Exclusiones / Desafectaciones (RES-2026-4798)
   for (const exc of REGLAS_NORMATIVAS.EXCLUSIONES_RES_4798) {
     if (cargosMap.has(exc.orden)) {
       const c = cargosMap.get(exc.orden);
@@ -197,7 +295,6 @@ export function aplicarReglasNormativas(rawCargos) {
       contExclusiones++;
       logs.push(`[RES-2026-4798] Cargo orden ${exc.orden} (B.P. ${exc.bp}): Marcado como NO HABILITADA (Desafectada).`);
     } else {
-      // Si no estaba en el lote pero la norma lo especifica, agregarlo como no_habilitada
       cargosMap.set(exc.orden, {
         id: `cargo-${exc.orden}`,
         orden: exc.orden,
@@ -223,7 +320,6 @@ export function aplicarReglasNormativas(rawCargos) {
     }
   }
 
-  // 3. Aplicar Rectificación de Regiones (RES-2026-4409)
   for (const rect of REGLAS_NORMATIVAS.RECTIFICACIONES_RES_4409) {
     if (cargosMap.has(rect.orden)) {
       const c = cargosMap.get(rect.orden);
@@ -236,30 +332,26 @@ export function aplicarReglasNormativas(rawCargos) {
     }
   }
 
-  // 4. Aplicar Inclusión de Nuevas Vacantes (RES-2026-4409)
   for (const inc of REGLAS_NORMATIVAS.INCLUSIONES_RES_4409) {
-    // Verificar si ya existe por orden o por nombre/bp
-    const existePorBp = Array.from(cargosMap.values()).some(c => c.bp === inc.bp && c.nombre.toLowerCase().includes(inc.nombre.toLowerCase()));
+    const existePorBp = Array.from(cargosMap.values()).some(
+      (c) => c.bp === inc.bp && c.nombre.toLowerCase().includes(inc.nombre.toLowerCase())
+    );
     if (!existePorBp) {
-      // Asignar un orden único si ya estuviera ocupado
       let ordenFinal = inc.orden;
       while (cargosMap.has(ordenFinal)) {
         ordenFinal++;
       }
-      const nuevoCargo = {
+      cargosMap.set(ordenFinal, {
         ...inc,
         orden: ordenFinal,
         id: `cargo-${ordenFinal}-${Date.now()}`
-      };
-      cargosMap.set(ordenFinal, nuevoCargo);
+      });
       contInclusiones++;
       logs.push(`[RES-2026-4409] Nueva vacante incorporada: "${inc.nombre}" (B.P. ${inc.bp}, ${inc.localidad}, ${inc.region}) con orden N° ${ordenFinal}.`);
     }
   }
 
-  // Convertir a lista y ordenar ascendentemente por número de orden
   const cargosOrdenados = Array.from(cargosMap.values()).sort((a, b) => Number(a.orden) - Number(b.orden));
-
   return {
     cargos: cargosOrdenados,
     reporte: {

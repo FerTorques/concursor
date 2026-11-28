@@ -1,64 +1,125 @@
 import React from 'react';
 import { useCargos } from '../context/CargosContext';
-import { CheckCircle2, ArrowRightLeft, GraduationCap, Ban, Layers } from 'lucide-react';
+import { normalizeTipoId } from '../lib/normativeRules';
+import {
+  CheckCircle2,
+  ArrowRightLeft,
+  GraduationCap,
+  Ban,
+  Layers,
+  TrendingUp,
+  Briefcase
+} from 'lucide-react';
 
 export function StatCounters({ projectorMode = false, customStats = null, customTipoId = null }) {
   const { stats: ctxStats, reglasActivas } = useCargos();
   const stats = customStats || ctxStats;
-  const tipoId = customTipoId || reglasActivas.tipoId;
-  const tieneCupo50 = tipoId === 'traslado_comun' || tipoId === 'traslado';
-  const admiteReservas = tipoId === 'ingreso';
+  const tipoId = normalizeTipoId(customTipoId || reglasActivas.tipoId);
 
-  const items = [
-    {
-      key: 'disponibles',
-      label: 'Disponibles',
-      count: stats.disponibles,
-      color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
-      icon: CheckCircle2,
-      badgeText: 'Vacantes libres para adjudicar'
-    },
-    tieneCupo50
-      ? {
-          key: 'adjudicadas',
-          label: 'Adjudicadas',
-          count: `${stats.asignadas} / ${stats.cupoMaximoTraslado}`,
-          color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
-          icon: ArrowRightLeft,
-          badgeText: stats.isCupoTrasladoAlcanzado
-            ? '¡Cupo 50% completado!'
-            : `Cupo máx. 50% (${stats.cupoRestanteTraslado} restan)`
-        }
-      : {
-          key: 'adjudicadas',
-          label: 'Adjudicadas',
-          count: stats.asignadas,
-          color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
-          icon: Layers,
-          badgeText: `De ${stats.habilitadasTotal} vacantes habilitadas`
-        },
-    admiteReservas
-      ? {
-          key: 'reservadas',
-          label: 'Con Reserva',
-          count: stats.reservadas,
-          color: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
-          icon: GraduationCap,
-          badgeText: 'Cargos con 2° aspirante en reserva'
-        }
-      : {
-          key: 'no_habilitadas',
-          label: 'No Habilitadas',
-          count: stats.noHabilitadas,
-          color: 'bg-slate-500/10 text-slate-300 border-slate-600/40',
-          icon: Ban,
-          badgeText: 'Desafectadas / excluidas'
-        }
-  ];
+  const isActoComun = tipoId === 'acto_comun';
+  const isActoJerarquico = tipoId === 'acto_jerarquico';
+  const tieneCupo50 = isActoComun || tipoId === 'traslado_comun';
+  const admiteReservas = isActoComun || tipoId === 'ingreso';
+
+  let items = [];
+
+  if (isActoComun) {
+    items = [
+      {
+        key: 'disponibles',
+        label: 'Disponibles',
+        count: stats.disponibles,
+        color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+        icon: CheckCircle2,
+        badgeText: 'Vacantes libres para adjudicar'
+      },
+      {
+        key: 'traslado',
+        label: 'Traslado Común',
+        count: `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}`,
+        color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
+        icon: ArrowRightLeft,
+        badgeText: stats.isCupoTrasladoAlcanzado
+          ? '¡Cupo 50% completado!'
+          : `Cupo máx. 50% (${stats.cupoRestanteTraslado} restan)`
+      },
+      {
+        key: 'ingreso',
+        label: 'Ingreso a la Docencia',
+        count: stats.asignadasIngreso,
+        color: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+        icon: GraduationCap,
+        badgeText: `${stats.reservadasIngreso} con reserva de vacante`
+      }
+    ];
+  } else if (isActoJerarquico) {
+    items = [
+      {
+        key: 'disponibles',
+        label: 'Disponibles',
+        count: stats.disponibles,
+        color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+        icon: CheckCircle2,
+        badgeText: 'Vacantes libres para adjudicar'
+      },
+      {
+        key: 'traslado_directores',
+        label: 'Traslado Directores',
+        count: stats.asignadasTrasladoDirectores || 0,
+        color: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+        icon: Briefcase,
+        badgeText: 'Directores Titulares adjudicados'
+      },
+      {
+        key: 'ascenso_jerarquia',
+        label: 'Ascenso de Jerarquía',
+        count: stats.asignadasAscenso || 0,
+        color: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+        icon: TrendingUp,
+        badgeText: 'Cargos adjudicados en ascenso'
+      }
+    ];
+  } else {
+    items = [
+      {
+        key: 'disponibles',
+        label: 'Disponibles',
+        count: stats.disponibles,
+        color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+        icon: CheckCircle2,
+        badgeText: 'Vacantes libres para adjudicar'
+      },
+      {
+        key: 'adjudicadas',
+        label: 'Adjudicadas',
+        count: tieneCupo50 ? `${stats.asignadas} / ${stats.cupoMaximoTraslado}` : stats.asignadas,
+        color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
+        icon: Layers,
+        badgeText: `De ${stats.habilitadasTotal} vacantes habilitadas`
+      },
+      admiteReservas
+        ? {
+            key: 'reservadas',
+            label: 'Con Reserva',
+            count: stats.reservadas,
+            color: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+            icon: GraduationCap,
+            badgeText: 'Cargos con 2° aspirante en reserva'
+          }
+        : {
+            key: 'no_habilitadas',
+            label: 'No Habilitadas',
+            count: stats.noHabilitadas,
+            color: 'bg-slate-500/10 text-slate-300 border-slate-600/40',
+            icon: Ban,
+            badgeText: 'Desafectadas / excluidas'
+          }
+    ];
+  }
 
   const porcentajeTraslado =
     stats.cupoMaximoTraslado > 0
-      ? Math.min(100, Math.round((stats.asignadas / stats.cupoMaximoTraslado) * 100))
+      ? Math.min(100, Math.round((stats.asignadasTraslado / stats.cupoMaximoTraslado) * 100))
       : 0;
 
   return (
@@ -102,13 +163,13 @@ export function StatCounters({ projectorMode = false, customStats = null, custom
         })}
       </div>
 
-      {/* Barra de progreso de cupo del 50% (solo para Traslado Común) */}
+      {/* Barra de progreso de cupo del 50% */}
       {!projectorMode && tieneCupo50 && (
         <div className="p-2.5 px-3.5 bg-slate-900/90 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-sky-400">Cupo Traslado Definitivo (50% max):</span>
+            <span className="font-bold text-sky-400">Cupo Traslado Común (50% max):</span>
             <span className="font-mono text-slate-300">
-              <strong>{stats.asignadas}</strong> de <strong>{stats.cupoMaximoTraslado}</strong> cargos
+              <strong>{stats.asignadasTraslado}</strong> de <strong>{stats.cupoMaximoTraslado}</strong> cargos
               adjudicados ({porcentajeTraslado}%)
             </span>
           </div>

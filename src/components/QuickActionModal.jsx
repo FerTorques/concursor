@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useCargos } from '../context/CargosContext';
+import { getEtapaMeta } from '../lib/normativeRules';
 import { User, UserCheck, X, Check, ArrowRightLeft, GraduationCap, TrendingUp, Briefcase, Search } from 'lucide-react';
 
 export function QuickActionModal({
@@ -9,7 +10,7 @@ export function QuickActionModal({
   onClose,
   onConfirm
 }) {
-  const { activeConcursoObj, reglasActivas, aspirantes } = useCargos();
+  const { activeConcursoObj, activeEtapa, aspirantes } = useCargos();
   const [nombre, setNombre] = useState('');
   const [dni, setDni] = useState('');
   const [aspQuery, setAspQuery] = useState('');
@@ -56,14 +57,15 @@ export function QuickActionModal({
       dni: dni.trim(),
       concurso_asignacion:
         actionType === 'asignar'
-          ? cargo.concurso_asignacion || (reglasActivas.tipoId === 'traslado_comun' ? 'traslado' : reglasActivas.tipoId)
+          ? cargo.concurso_asignacion || activeEtapa
           : cargo.concurso_asignacion
     });
     onClose();
   };
 
   const isAsignar = actionType === 'asignar';
-  const tipoId = reglasActivas.tipoId;
+  const etapaMeta = getEtapaMeta(isAsignar ? activeEtapa : cargo.concurso_asignacion || activeEtapa);
+  const tipoId = etapaMeta.id;
   const TipoIcon =
     tipoId === 'ingreso'
       ? GraduationCap
@@ -106,11 +108,12 @@ export function QuickActionModal({
           </button>
         </div>
 
-        {/* Indicador del Concurso activo */}
+        {/* Indicador de etapa / concurso activo */}
         <div className="mb-4 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center gap-2 text-xs text-slate-300">
           <TipoIcon className="w-4 h-4 text-sky-400 flex-shrink-0" />
           <span className="truncate">
-            Operando en: <strong className="text-white">{activeConcursoObj?.titulo || reglasActivas.label}</strong>
+            Operando en: <strong className="text-white">{etapaMeta.label}</strong>
+            {activeConcursoObj?.titulo ? ` (${activeConcursoObj.titulo})` : ''}
           </span>
         </div>
 

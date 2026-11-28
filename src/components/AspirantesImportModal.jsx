@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useCargos } from '../context/CargosContext';
+import { getEtapasForTipo } from '../lib/normativeRules';
 import { Upload, FileText, X, CheckCircle2, AlertCircle, Trash2, Users } from 'lucide-react';
 
 /**
@@ -105,6 +106,7 @@ export function AspirantesImportModal({ isOpen, onClose, initialConcursoId }) {
   } = useCargos();
 
   const [targetConcursoId, setTargetConcursoId] = useState(initialConcursoId || activeConcursoId);
+  const [targetEtapa, setTargetEtapa] = useState('');
   const [fileName, setFileName] = useState('');
   const [previewValidos, setPreviewValidos] = useState([]);
   const [previewErrores, setPreviewErrores] = useState([]);
@@ -125,7 +127,11 @@ export function AspirantesImportModal({ isOpen, onClose, initialConcursoId }) {
 
   if (!isOpen) return null;
 
-  const currentCount = aspirantesAll.filter((a) => a.concurso_id === targetConcursoId).length;
+  const selectedConcurso = concursos.find((c) => c.id === targetConcursoId);
+  const etapasDisponibles = selectedConcurso ? getEtapasForTipo(selectedConcurso.tipo_id) : [];
+  const currentCount = aspirantesAll.filter(
+    (a) => a.concurso_id === targetConcursoId && (!targetEtapa || a.etapa === targetEtapa)
+  ).length;
   const concursosOperables = concursos.filter((c) => c.estado !== 'cerrado');
 
   const handleFile = async (file) => {
@@ -157,7 +163,7 @@ export function AspirantesImportModal({ isOpen, onClose, initialConcursoId }) {
     setSaving(true);
     setErrorMsg(null);
     try {
-      const count = await importAspirantes(targetConcursoId, previewValidos);
+      const count = await importAspirantes(targetConcursoId, previewValidos, targetEtapa || null);
       setStatusMsg(`Se importaron/actualizaron ${count} aspirantes correctamente.`);
       setPreviewValidos([]);
       setPreviewErrores([]);
@@ -219,7 +225,10 @@ export function AspirantesImportModal({ isOpen, onClose, initialConcursoId }) {
               </label>
               <select
                 value={targetConcursoId}
-                onChange={(e) => setTargetConcursoId(e.target.value)}
+                onChange={(e) => {
+                  setTargetConcursoId(e.target.value);
+                  setTargetEtapa('');
+                }}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500"
               >
                 {concursosOperables.map((c) => (
@@ -229,6 +238,25 @@ export function AspirantesImportModal({ isOpen, onClose, initialConcursoId }) {
                 ))}
               </select>
             </div>
+            {etapasDisponibles.length > 1 && (
+              <div className="sm:w-56">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
+                  Etapa del Acto
+                </label>
+                <select
+                  value={targetEtapa}
+                  onChange={(e) => setTargetEtapa(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500"
+                >
+                  <option value="">General (Todo el acto)</option>
+                  {etapasDisponibles.map((et) => (
+                    <option key={et.id} value={et.id}>
+                      {et.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <span className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
                 Cargados: <strong className="text-purple-400 font-mono">{currentCount}</strong>
