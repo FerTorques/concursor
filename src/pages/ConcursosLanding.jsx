@@ -9,8 +9,7 @@ import {
   TrendingUp,
   Briefcase,
   Lock,
-  Radio,
-  ShieldCheck
+  Radio
 } from 'lucide-react';
 
 function getTipoIcon(tipoId) {
@@ -27,7 +26,7 @@ function getTipoIcon(tipoId) {
 }
 
 export function ConcursosLanding({ onNavigate }) {
-  const { concursos, tiposConcurso, getStatsForConcurso, loading } = useCargos();
+  const { concursos, tiposConcurso, loading } = useCargos();
 
   const visibles = concursos.filter((c) => c.estado === 'activo' || c.estado === 'cerrado');
   const activos = visibles.filter((c) => c.estado === 'activo');
@@ -36,7 +35,6 @@ export function ConcursosLanding({ onNavigate }) {
   const renderCard = (c) => {
     const tipoMeta = getTipoConcursoMeta(c.tipo_id, tiposConcurso);
     const TipoIcon = getTipoIcon(c.tipo_id);
-    const cStats = getStatsForConcurso(c.id, c.tipo_id);
     const isClosed = c.estado === 'cerrado';
 
     return (
@@ -49,7 +47,7 @@ export function ConcursosLanding({ onNavigate }) {
             : 'bg-slate-900 border-slate-700 hover:border-sky-400 shadow-lg hover:shadow-sky-950/30'
         }`}
       >
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div
@@ -87,43 +85,18 @@ export function ConcursosLanding({ onNavigate }) {
           )}
         </div>
 
-        <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-2 text-center bg-slate-950/70 p-2.5 rounded-xl border border-slate-800/80">
-            <div>
-              <span className="block text-[10px] text-slate-400 uppercase font-bold">Total</span>
-              <span className="font-mono font-black text-sm text-white">{cStats.total}</span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-emerald-400 uppercase font-bold">
-                Disponibles
-              </span>
-              <span className="font-mono font-black text-sm text-emerald-300">
-                {cStats.disponibles}
-              </span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-amber-400 uppercase font-bold">
-                Adjudicadas
-              </span>
-              <span className="font-mono font-black text-sm text-amber-300">
-                {cStats.asignadas}
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
-              isClosed
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                : 'bg-sky-600 hover:bg-sky-500 text-white'
-            }`}
-          >
-            <Radio className="w-4 h-4" />
-            <span>{isClosed ? 'Ver Acta Final (Solo Lectura)' : 'Abrir Pizarra en Vivo'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
+            isClosed
+              ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+              : 'bg-sky-600 hover:bg-sky-500 text-white'
+          }`}
+        >
+          <Radio className="w-4 h-4" />
+          <span>{isClosed ? 'Ver Acta Final (Solo Lectura)' : 'Abrir Pizarra en Vivo'}</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
       </div>
     );
   };
@@ -140,27 +113,17 @@ export function ConcursosLanding({ onNavigate }) {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-          <div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 mb-2">
-              <Radio className="w-3.5 h-3.5" />
-              PIZARRAS PÚBLICAS DE CONCURSOS DOCENTES
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-              Concursos Habilitados y Archivo Histórico
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Seleccioná un concurso para seguir las adjudicaciones en tiempo real o consultar su acta final.
-            </p>
-          </div>
-
-          <button
-            onClick={() => onNavigate('/admin')}
-            className="self-start sm:self-auto flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-          >
-            <ShieldCheck className="w-4 h-4 text-sky-400" />
-            <span>Mesa de Operaciones (Admin)</span>
-          </button>
+        <div className="border-b border-slate-800 pb-5">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 mb-2">
+            <Radio className="w-3.5 h-3.5" />
+            PIZARRAS PÚBLICAS DE CONCURSOS DOCENTES
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+            Concursos Habilitados y Archivo Histórico
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Seleccioná un concurso
+          </p>
         </div>
 
         {loading ? (

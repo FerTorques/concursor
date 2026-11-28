@@ -11,7 +11,12 @@ import {
   Briefcase
 } from 'lucide-react';
 
-export function StatCounters({ projectorMode = false, customStats = null, customTipoId = null }) {
+export function StatCounters({
+  projectorMode = false,
+  customStats = null,
+  customTipoId = null,
+  showCupoBar = true
+}) {
   const { stats: ctxStats, reglasActivas } = useCargos();
   const stats = customStats || ctxStats;
   const tipoId = normalizeTipoId(customTipoId || reglasActivas.tipoId);
@@ -36,12 +41,14 @@ export function StatCounters({ projectorMode = false, customStats = null, custom
       {
         key: 'traslado',
         label: 'Traslado Común',
-        count: `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}`,
+        count: showCupoBar ? `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}` : stats.asignadasTraslado,
         color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
         icon: ArrowRightLeft,
-        badgeText: stats.isCupoTrasladoAlcanzado
+        badgeText: !showCupoBar
+          ? 'Vacantes adjudicadas en traslado'
+          : stats.isCupoTrasladoAlcanzado
           ? '¡Cupo 50% completado!'
-          : `Cupo máx. 50% (${stats.cupoRestanteTraslado} restan)`
+          : `Cupo máx. 50% por región (${stats.cupoRestanteTraslado} restan)`
       },
       {
         key: 'ingreso',
@@ -163,11 +170,11 @@ export function StatCounters({ projectorMode = false, customStats = null, custom
         })}
       </div>
 
-      {/* Barra de progreso de cupo del 50% */}
-      {!projectorMode && tieneCupo50 && (
+      {/* Barra de progreso de cupo del 50% (solo en Admin) */}
+      {!projectorMode && showCupoBar && tieneCupo50 && (
         <div className="p-2.5 px-3.5 bg-slate-900/90 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-sky-400">Cupo Traslado Común (50% max):</span>
+            <span className="font-bold text-sky-400">Cupo Traslado Común (50% por región):</span>
             <span className="font-mono text-slate-300">
               <strong>{stats.asignadasTraslado}</strong> de <strong>{stats.cupoMaximoTraslado}</strong> cargos
               adjudicados ({porcentajeTraslado}%)

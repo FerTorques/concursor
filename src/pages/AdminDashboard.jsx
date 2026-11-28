@@ -28,12 +28,14 @@ import {
   TrendingUp,
   Briefcase,
   AlertTriangle,
-  Info,
   Layers,
   Plus,
   Lock,
   Users,
-  Shield
+  Shield,
+  MessageSquare,
+  Send,
+  Trash2
 } from 'lucide-react';
 
 function getTipoIcon(tipoId) {
@@ -72,6 +74,9 @@ export function AdminDashboard({ onNavigate }) {
     canOperateConcurso,
     cerrarConcurso,
     aspirantes,
+    wallMessages,
+    postWallMessage,
+    deleteWallMessage,
     updateCargo,
     undoLastAction,
     batchSaveCargos,
@@ -98,6 +103,7 @@ export function AdminDashboard({ onNavigate }) {
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [undoNotice, setUndoNotice] = useState(null);
   const [closingInProgress, setClosingInProgress] = useState(false);
+  const [wallInput, setWallInput] = useState('');
   const searchInputRef = useRef(null);
 
   const focusSearchInput = (selectText = false) => {
@@ -167,11 +173,14 @@ export function AdminDashboard({ onNavigate }) {
     }
 
     if (action === 'asignar') {
-      if (reglasActivas.tieneCupoPorcentaje && stats.isCupoTrasladoAlcanzado) {
-        showNotice(
-          `¡Atención! Se completó el cupo del ${reglasActivas.cupoPorcentaje}% (${stats.cupoMaximoTraslado} vacantes).`
-        );
-        return;
+      if (reglasActivas.tieneCupoPorcentaje) {
+        const regStats = stats.cupoPorRegion?.[cargo.region || 'Sin Región'];
+        if (regStats && regStats.alcanzado) {
+          showNotice(
+            `¡Cupo 50% completado en ${cargo.region}! (${regStats.asignadasTraslado}/${regStats.cupoMaximo} vacantes de traslado cubiertas).`
+          );
+          return;
+        }
       }
       setQuickActionState({ isOpen: true, cargo, actionType: 'asignar' });
     } else if (action === 'reservar') {
@@ -441,100 +450,61 @@ export function AdminDashboard({ onNavigate }) {
           </div>
         </div>
 
-        {/* SELECTOR DINÁMICO DE CONCURSOS */}
-        <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 shadow-lg">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
-            <div>
-              <span className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                <Layers className="w-4 h-4" />
-                Concursos Disponibles ({concursos.length}):
-              </span>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Seleccioná el concurso para operar o consultar su archivo.
-              </p>
-            </div>
-            {activeConcursoObj && (
-              <span
-                className={`px-2.5 py-1 rounded-full text-xs font-black border self-start sm:self-auto ${
-                  isClosed
-                    ? 'bg-slate-800 text-slate-300 border-slate-600'
-                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                }`}
+        {/* SELECTOR DESPLEGABLE DE CONCURSO + ETAPA + MURO DE COMUNICACIONES */}
+        <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-lg">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex-1">
+              <label
+                htmlFor="admin-concurso-select"
+                className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5 mb-1.5"
               >
-                {isClosed ? 'CERRADO (SOLO LECTURA)' : `ACTIVO • ${reglasActivas.label}`}
-              </span>
-            )}
-          </div>
+                <Layers className="w-4 h-4" />
+                Concurso a Operar ({concursos.length} disponibles)
+              </label>
+              <select
+                id="admin-concurso-select"
+                value={activeConcursoObj?.id || ''}
+                onChange={(e) => setActiveConcursoId(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-sky-500"
+              >
+                {concursos.map((c) => {
+                  const tipoMeta = getTipoConcursoMeta(c.tipo_id, tiposConcurso);
+                  const cStats = getStatsForConcurso(c.id, c.tipo_id);
+                  const estadoLabel = c.estado === 'cerrado' ? '[CERRADO]' : '[ACTIVO]';
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {estadoLabel} {c.titulo} — {tipoMeta.shortLabel || tipoMeta.label} ({c.anio}) • {cStats.disponibles} disp. / {cStats.total} total
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {concursos.map((c) => {
-              const isSelected = c.id === activeConcursoObj?.id;
-              const tipoMeta = getTipoConcursoMeta(c.tipo_id, tiposConcurso);
-              const TipoIcon = getTipoIcon(c.tipo_id);
-              const cStats = getStatsForConcurso(c.id, c.tipo_id);
-              const opPermitido = canOperateConcurso(c.id);
-
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setActiveConcursoId(c.id)}
-                  className={`p-3.5 rounded-xl border text-left transition-all relative ${
-                    isSelected
-                      ? 'bg-sky-950/60 border-sky-400 ring-2 ring-sky-400/40 shadow-xl'
-                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-80 hover:opacity-100'
+            {activeConcursoObj && (
+              <div className="flex flex-col items-start md:items-end gap-1">
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-black border ${
+                    isClosed
+                      ? 'bg-slate-800 text-slate-300 border-slate-600'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className={`p-2 rounded-xl flex-shrink-0 ${
-                          isSelected ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <TipoIcon className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="font-extrabold text-white text-xs sm:text-sm truncate">
-                          {c.titulo}
-                        </h3>
-                        <span className="text-[11px] text-sky-300 font-medium block truncate">
-                          {tipoMeta.shortLabel || tipoMeta.label} • {c.anio}
-                        </span>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-black uppercase flex-shrink-0 ${
-                        c.estado === 'cerrado'
-                          ? 'bg-slate-800 text-slate-400'
-                          : isSelected
-                          ? 'bg-sky-400 text-slate-950'
-                          : 'bg-emerald-950 text-emerald-400 border border-emerald-700/50'
-                      }`}
-                    >
-                      {c.estado === 'cerrado' ? 'CERRADO' : isSelected ? 'ACTIVO' : 'ABRIR'}
-                    </span>
-                  </div>
-
-                  <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>
-                      Cargos: <strong className="text-white font-mono">{cStats.total}</strong> • Adj:{' '}
-                      <strong className="text-amber-300 font-mono">{cStats.asignadas}</strong>
-                    </span>
-                    {!opPermitido && c.estado !== 'cerrado' && (
-                      <span className="text-rose-400 font-semibold">Solo lectura</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+                  {isClosed ? 'CERRADO (SOLO LECTURA)' : `ACTIVO • ${reglasActivas.label}`}
+                </span>
+                {!isClosed && !hasOperatePermission && (
+                  <span className="text-[11px] text-rose-400 font-semibold">
+                    Sin permiso de edición en este concurso
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Selector de Etapa Activa cuando el Acto tiene 2 etapas sobre la misma lista */}
           {!isClosed && etapasActivas.length > 1 && (
-            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+            <div className="pt-3 border-t border-slate-800/80 space-y-2">
               <span className="text-[11px] font-black uppercase tracking-wider text-sky-400 block">
-                Etapa en Operación (misma lista de cargos):
+                Tipo / Etapa Actual a Operar (misma lista de cargos):
               </span>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {etapasActivas.map((et) => {
@@ -582,31 +552,101 @@ export function AdminDashboard({ onNavigate }) {
             </div>
           )}
 
-          {/* Banner informativo */}
-          {isClosed ? (
+          {/* Avisos de estado cerrado / sin permisos */}
+          {isClosed && (
             <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center gap-2.5 text-xs text-slate-200">
               <Lock className="w-5 h-5 text-amber-400 flex-shrink-0" />
               <span>
                 <strong>Concurso cerrado:</strong> Los datos y adjudicaciones están preservados en modo solo lectura. No se permiten cambios.
               </span>
             </div>
-          ) : !hasOperatePermission ? (
+          )}
+
+          {!isClosed && !hasOperatePermission && (
             <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-2.5 text-xs text-rose-200">
               <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0" />
               <span>
                 Tu usuario operador no tiene asignado este concurso. Solo podés visualizarlo.
               </span>
             </div>
-          ) : (
-            <div className="p-3 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center gap-2.5 text-xs text-sky-200">
-              <Info className="w-5 h-5 text-sky-400 flex-shrink-0" />
-              <span>
-                <strong>{reglasActivas.label}:</strong> {reglasActivas.descripcion}
-                {reglasActivas.tieneCupoPorcentaje &&
-                  ` (Cupo ${reglasActivas.cupoPorcentaje}%: ${stats.asignadas}/${stats.cupoMaximoTraslado}, restan ${stats.cupoRestanteTraslado})`}
+          )}
+
+          {/* Muro de Comunicaciones del Admin para Operadores */}
+          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <MessageSquare className="w-3.5 h-3.5" />
+                Muro de Comunicaciones (Admin → Operadores)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {wallMessages.length} {wallMessages.length === 1 ? 'aviso' : 'avisos'}
               </span>
             </div>
-          )}
+
+            {isAdminOrSuper && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!wallInput.trim()) return;
+                  await postWallMessage(wallInput);
+                  setWallInput('');
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  placeholder="Escribí un aviso o instrucción en tiempo real para los operadores..."
+                  value={wallInput}
+                  onChange={(e) => setWallInput(e.target.value)}
+                  className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!wallInput.trim()}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Publicar
+                </button>
+              </form>
+            )}
+
+            {wallMessages.length === 0 ? (
+              <p className="text-xs text-slate-500 italic">
+                No hay comunicados publicados por el administrador en este momento.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                {wallMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-slate-100 font-medium">{msg.texto}</p>
+                      <span className="text-[10px] text-slate-400 block mt-0.5">
+                        Por <strong className="text-amber-300">{msg.autor}</strong> •{' '}
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                    </div>
+                    {isAdminOrSuper && (
+                      <button
+                        type="button"
+                        onClick={() => deleteWallMessage(msg.id)}
+                        title="Eliminar aviso"
+                        className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 flex-shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         <StatCounters projectorMode={false} />

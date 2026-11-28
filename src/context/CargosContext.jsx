@@ -17,6 +17,7 @@ const CONCURSO_ID_STORAGE_KEY = 'concursor_active_concurso_id';
 const CONCURSOS_LOCAL_KEY = 'concursor_concursos_v2';
 const ASPIRANTES_LOCAL_KEY = 'concursor_aspirantes_v2';
 const OPERADORES_LOCAL_KEY = 'concursor_operadores_v2';
+const WALL_LOCAL_KEY = 'concursor_admin_wall_v1';
 const BROADCAST_CHANNEL_NAME = 'concursor_live_channel';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -125,7 +126,41 @@ export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
   }
 
   const habilitadasTotal = total - noHabilitadas;
-  const cupoMaximoTraslado = Math.floor(habilitadasTotal * 0.5);
+
+  // Regla: 50% de los cargos habilitados por CADA región educativa.
+  // Cuando no es exacto (impar), se habilita 1 cargo más (Math.ceil).
+  const regionMap = {};
+  for (const c of cargosList) {
+    const reg = c.region || 'Sin Región';
+    if (!regionMap[reg]) {
+      regionMap[reg] = { habilitadas: 0, asignadasTraslado: 0 };
+    }
+    if (c.estado !== 'no_habilitada') {
+      regionMap[reg].habilitadas++;
+    }
+    const etapa = c.concurso_asignacion;
+    if (
+      (c.estado === 'asignada' || c.estado === 'reservada') &&
+      (etapa === 'traslado' || etapa === 'traslado_comun')
+    ) {
+      regionMap[reg].asignadasTraslado++;
+    }
+  }
+
+  const cupoPorRegion = {};
+  let cupoMaximoTraslado = 0;
+  for (const [reg, info] of Object.entries(regionMap)) {
+    const cupoMax = Math.ceil(info.habilitadas * 0.5);
+    cupoMaximoTraslado += cupoMax;
+    cupoPorRegion[reg] = {
+      habilitadas: info.habilitadas,
+      asignadasTraslado: info.asignadasTraslado,
+      cupoMaximo: cupoMax,
+      cupoRestante: Math.max(0, cupoMax - info.asignadasTraslado),
+      alcanzado: info.asignadasTraslado >= cupoMax
+    };
+  }
+
   const cupoRestanteTraslado = Math.max(0, cupoMaximoTraslado - asignadasTraslado);
   const isCupoTrasladoAlcanzado = asignadasTraslado >= cupoMaximoTraslado;
 
@@ -140,6 +175,7 @@ export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
     asignadasTraslado,
     cupoRestanteTraslado,
     isCupoTrasladoAlcanzado,
+    cupoPorRegion,
     asignadasIngreso,
     reservadasIngreso,
     asignadasTrasladoDirectores,
@@ -155,6 +191,7 @@ export function CargosProvider({ children }) {
   const [allCargos, setAllCargos] = useState([]);
   const [aspirantesAll, setAspirantesAll] = useState([]);
   const [operadores, setOperadores] = useState([]);
+  const [wallMessages, setWallMessages] = useState([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -398,6 +435,8 @@ export function CargosProvider({ children }) {
           setAspirantesAll(payload.aspirantes);
         } else if (type === 'OPERADORES_UPDATE' && payload?.operadores) {
           setOperadores(payload.operadores);
+        } else if (type === 'WALL_UPDATE' && Array.isArray(payload?.messages)) {
+          setWallMessages(payload.messages);
         }
       };
     } catch (e) {
@@ -448,6 +487,9 @@ export function CargosProvider({ children }) {
 
         const storedOps = localStorage.getItem(OPERADORES_LOCAL_KEY);
         if (storedOps) setOperadores(JSON.parse(storedOps));
+
+        const storedWall = localStorage.getItem(WALL_LOCAL_KEY);
+        if (storedWall) setWallMessages(JSON.parse(storedWall));
 
         setIsRealtimeConnected(true);
       } catch (e) {
@@ -533,16 +575,26 @@ export function CargosProvider({ children }) {
             setIsRealtimeConnected(true);
           }
 
-          // 4. Config activa
+          // 4. Config activa + Muro de comunicaciones
           try {
-            const { data: cfgData } = await supabase
+            const { data: cfgRows } = await supabase
               .from('concurso_config')
-              .select('value')
-              .eq('key', 'active_concurso_id')
-              .maybeSingle();
-            if (cfgData?.value) {
-              setActiveConcursoIdState(cfgData.value);
-              localStorage.setItem(CONCURSO_ID_STORAGE_KEY, cfgData.value);
+              .select('key, value')
+              .in('key', ['active_concurso_id', 'admin_wall_messages']);
+            if (cfgRows) {
+              for (const row of cfgRows) {
+                if (row.key === 'active_concurso_id' && row.value) {
+                  setActiveConcursoIdState(row.value);
+                  localStorage.setItem(CONCURSO_ID_STORAGE_KEY, row.value);
+                } else if (row.key === 'admin_wall_messages' && row.value) {
+                  try {
+                    const parsedWall = JSON.parse(row.value);
+                    if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
+                  } catch {
+                    // Ignorar JSON inválido
+                  }
+                }
+              }
             }
           } catch {
             // Ignorar si no existe
@@ -587,6 +639,13 @@ export function CargosProvider({ children }) {
                   setActiveConcursoIdState(payload.new.value);
                   try {
                     localStorage.setItem(CONCURSO_ID_STORAGE_KEY, payload.new.value);
+                  } catch {
+                    // Ignorar
+                  }
+                } else if (payload.new?.key === 'admin_wall_messages' && payload.new?.value) {
+                  try {
+                    const parsedWall = JSON.parse(payload.new.value);
+                    if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
                   } catch {
                     // Ignorar
                   }
@@ -1417,6 +1476,65 @@ export function CargosProvider({ children }) {
     }
   };
 
+  // Muro de comunicaciones del admin para operadores
+  const saveWallMessages = useCallback(
+    async (nextMessages) => {
+      setWallMessages(nextMessages);
+      try {
+        localStorage.setItem(WALL_LOCAL_KEY, JSON.stringify(nextMessages));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'WALL_UPDATE',
+            payload: { messages: nextMessages }
+          });
+        }
+      } catch {
+        // Ignorar
+      }
+      if (usingSupabase && supabase) {
+        try {
+          await supabase
+            .from('concurso_config')
+            .upsert(
+              {
+                key: 'admin_wall_messages',
+                value: JSON.stringify(nextMessages),
+                updated_at: new Date().toISOString()
+              },
+              { onConflict: 'key' }
+            );
+        } catch (err) {
+          console.warn('Error guardando muro en Supabase:', err);
+        }
+      }
+    },
+    [usingSupabase]
+  );
+
+  const postWallMessage = useCallback(
+    async (texto) => {
+      const clean = (texto || '').trim();
+      if (!clean) return;
+      const newMsg = {
+        id: `wall-${Date.now()}`,
+        texto: clean,
+        autor: operadorActual?.display_name || sessionUser?.email || 'Admin',
+        created_at: new Date().toISOString()
+      };
+      const next = [newMsg, ...wallMessages].slice(0, 30);
+      await saveWallMessages(next);
+    },
+    [wallMessages, operadorActual, sessionUser, saveWallMessages]
+  );
+
+  const deleteWallMessage = useCallback(
+    async (id) => {
+      const next = wallMessages.filter((m) => m.id !== id);
+      await saveWallMessages(next);
+    },
+    [wallMessages, saveWallMessages]
+  );
+
   const value = {
     // Tipos y concursos
     tiposConcurso,
@@ -1462,6 +1580,9 @@ export function CargosProvider({ children }) {
     aspirantesAll,
     importAspirantes,
     clearAspirantes,
+    wallMessages,
+    postWallMessage,
+    deleteWallMessage,
     updateCargo,
     undoLastAction,
     batchSaveCargos,

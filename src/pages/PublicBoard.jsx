@@ -277,6 +277,7 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
           projectorMode={projectorMode}
           customStats={concursoStats}
           customTipoId={targetConcurso?.tipo_id}
+          showCupoBar={false}
         />
 
         {/* Barra de Filtros y Búsqueda */}
