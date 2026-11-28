@@ -6,44 +6,75 @@ import { CargoCard } from '../components/CargoCard';
 import { CargoDetailModal } from '../components/CargoDetailModal';
 import { QuickActionModal } from '../components/QuickActionModal';
 import { PdfImportModal } from '../components/PdfImportModal';
+import { NuevoConcursoModal } from '../components/NuevoConcursoModal';
+import { AspirantesImportModal } from '../components/AspirantesImportModal';
+import { OperadoresPanel } from '../components/OperadoresPanel';
 import { AdminLogin } from '../components/AdminLogin';
+import { getTipoConcursoMeta } from '../lib/normativeRules';
 import { playChime } from '../lib/sound';
-import { 
-  RotateCcw, 
-  Upload, 
-  Download, 
-  Search, 
-  Filter, 
-  LogOut, 
-  History, 
-  LayoutGrid, 
+import {
+  RotateCcw,
+  Upload,
+  Download,
+  Search,
+  Filter,
+  LogOut,
+  History,
+  LayoutGrid,
   Table as TableIcon,
   X,
   ArrowRightLeft,
   GraduationCap,
+  TrendingUp,
+  Briefcase,
   AlertTriangle,
   Info,
-  Layers
+  Layers,
+  Plus,
+  Lock,
+  Users,
+  Shield
 } from 'lucide-react';
 
+function getTipoIcon(tipoId) {
+  switch (tipoId) {
+    case 'ingreso':
+      return GraduationCap;
+    case 'ascenso_jerarquia':
+      return TrendingUp;
+    case 'traslado_directores':
+      return Briefcase;
+    default:
+      return ArrowRightLeft;
+  }
+}
+
 export function AdminDashboard({ onNavigate }) {
-  const { 
-    cargos, 
-    loading, 
+  const {
+    cargos,
+    loading,
     stats,
-    undoStack, 
+    undoStack,
     lastUpdatedId,
     sessionUser,
-    activeConcurso,
-    setActiveConcurso,
-    updateCargo, 
-    undoLastAction, 
+    tiposConcurso,
+    concursos,
+    setActiveConcursoId,
+    activeConcursoObj,
+    reglasActivas,
+    getStatsForConcurso,
+    userRole,
+    isSuperAdmin,
+    isAdminOrSuper,
+    canOperateConcurso,
+    cerrarConcurso,
+    aspirantes,
+    updateCargo,
+    undoLastAction,
     batchSaveCargos,
-    resetToOfficial,
-    logoutAdmin 
+    logoutAdmin
   } = useCargos();
 
-  // Estados de navegación e interfaz
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEstado, setSelectedEstado] = useState('todos');
   const [selectedRegion, setSelectedRegion] = useState('todas');
@@ -52,6 +83,9 @@ export function AdminDashboard({ onNavigate }) {
 
   // Modales
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+  const [isNuevoConcursoOpen, setIsNuevoConcursoOpen] = useState(false);
+  const [isAspirantesOpen, setIsAspirantesOpen] = useState(false);
+  const [isOperadoresOpen, setIsOperadoresOpen] = useState(false);
   const [selectedCargoForDetail, setSelectedCargoForDetail] = useState(null);
   const [quickActionState, setQuickActionState] = useState({
     isOpen: false,
@@ -60,6 +94,7 @@ export function AdminDashboard({ onNavigate }) {
   });
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [undoNotice, setUndoNotice] = useState(null);
+  const [closingInProgress, setClosingInProgress] = useState(false);
   const searchInputRef = useRef(null);
 
   const focusSearchInput = (selectText = false) => {
@@ -75,20 +110,17 @@ export function AdminDashboard({ onNavigate }) {
     }, 60);
   };
 
-  // Hacer focus automático en el buscador al abrir la página de Admin
   useEffect(() => {
     if (sessionUser) {
       focusSearchInput(false);
     }
   }, [sessionUser]);
 
-  // Lista de regiones únicas
   const regionesDisponibles = useMemo(() => {
     const setReg = new Set(cargos.map((c) => c.region).filter(Boolean));
     return ['todas', ...Array.from(setReg).sort()];
   }, [cargos]);
 
-  // Filtrado de vacantes
   const filteredCargos = useMemo(() => {
     return cargos.filter((c) => {
       if (selectedEstado !== 'todos' && c.estado !== selectedEstado) return false;
@@ -107,41 +139,44 @@ export function AdminDashboard({ onNavigate }) {
     });
   }, [cargos, selectedEstado, selectedRegion, searchTerm]);
 
-  // Si no hay sesión iniciada, mostrar pantalla de login (llamada después de los hooks)
   if (!sessionUser) {
-    return (
-      <AdminLogin
-        onCancel={() => onNavigate('/')}
-        onLoginSuccess={() => {}}
-      />
-    );
+    return <AdminLogin onCancel={() => onNavigate('/')} onLoginSuccess={() => {}} />;
   }
 
-  // Manejar acción rápida de un clic con validaciones reglamentarias
+  const isClosed = activeConcursoObj?.estado === 'cerrado';
+  const hasOperatePermission = activeConcursoObj ? canOperateConcurso(activeConcursoObj.id) : false;
+  const canEditCurrent = !isClosed && hasOperatePermission;
+
+  const showNotice = (msg, chime = 'warning') => {
+    setUndoNotice(msg);
+    if (soundEnabled) playChime(chime);
+    setTimeout(() => setUndoNotice(null), 5000);
+  };
+
   const handleQuickAction = (cargo, action) => {
+    if (!canEditCurrent) {
+      showNotice(
+        isClosed
+          ? 'Este concurso está CERRADO. No se permiten modificaciones.'
+          : 'No tenés permisos para operar en este concurso.'
+      );
+      return;
+    }
+
     if (action === 'asignar') {
-      if (activeConcurso === 'traslado' && stats.isCupoTrasladoAlcanzado) {
-        setUndoNotice(`¡Atención! Se ha completado el cupo del 50% (${stats.cupoMaximoTraslado} vacantes) de Traslado Definitivo. Cambie al Concurso de Ingreso a la Docencia.`);
-        if (soundEnabled) playChime('warning');
-        setTimeout(() => setUndoNotice(null), 5000);
+      if (reglasActivas.tieneCupoPorcentaje && stats.isCupoTrasladoAlcanzado) {
+        showNotice(
+          `¡Atención! Se completó el cupo del ${reglasActivas.cupoPorcentaje}% (${stats.cupoMaximoTraslado} vacantes).`
+        );
         return;
       }
-      setQuickActionState({
-        isOpen: true,
-        cargo,
-        actionType: 'asignar'
-      });
+      setQuickActionState({ isOpen: true, cargo, actionType: 'asignar' });
     } else if (action === 'reservar') {
-      if (cargo.concurso_asignacion === 'traslado') {
-        setUndoNotice('Los cargos adjudicados en Traslado Definitivo no admiten reservas reglamentariamente (Ley 647-E).');
-        setTimeout(() => setUndoNotice(null), 4000);
+      if (!reglasActivas.permiteReservas) {
+        showNotice(`Los cargos de ${reglasActivas.label} no admiten reservas reglamentariamente.`);
         return;
       }
-      setQuickActionState({
-        isOpen: true,
-        cargo,
-        actionType: 'reservar'
-      });
+      setQuickActionState({ isOpen: true, cargo, actionType: 'reservar' });
     } else if (action === 'liberar') {
       updateCargo(cargo.id, {
         estado: 'disponible',
@@ -154,21 +189,18 @@ export function AdminDashboard({ onNavigate }) {
       if (soundEnabled) playChime('success');
       focusSearchInput(true);
     } else if (action === 'habilitar') {
-      updateCargo(cargo.id, {
-        estado: 'disponible',
-        concurso_asignacion: null
-      });
+      updateCargo(cargo.id, { estado: 'disponible', concurso_asignacion: null });
       if (soundEnabled) playChime('success');
       focusSearchInput(true);
     }
   };
 
-  // Confirmar desde el modal de acción rápida
   const handleConfirmQuickModal = ({ cargoId, actionType, nombre, dni, concurso_asignacion }) => {
+    if (!canEditCurrent) return;
     if (actionType === 'asignar') {
       updateCargo(cargoId, {
         estado: 'asignada',
-        concurso_asignacion: concurso_asignacion || activeConcurso,
+        concurso_asignacion: concurso_asignacion || reglasActivas.tipoId,
         titular_nombre: nombre || 'Aspirante Titular',
         titular_dni: dni
       });
@@ -184,8 +216,8 @@ export function AdminDashboard({ onNavigate }) {
     focusSearchInput(true);
   };
 
-  // Deshacer último cambio con aviso visual
   const handleUndo = async () => {
+    if (!canEditCurrent) return;
     const undoneAction = await undoLastAction();
     if (undoneAction) {
       if (soundEnabled) playChime('success');
@@ -194,10 +226,48 @@ export function AdminDashboard({ onNavigate }) {
     }
   };
 
-  // Exportar el estado actual a un archivo CSV descargable
+  const handleCerrarConcurso = async () => {
+    if (!activeConcursoObj || isClosed || !isAdminOrSuper) return;
+    const ok = window.confirm(
+      `¿Confirmás CERRAR definitivamente "${activeConcursoObj.titulo}"?\n\n` +
+        `Resumen actual: ${stats.asignadas} adjudicadas, ${stats.reservadas} reservadas, ${stats.disponibles} disponibles.\n` +
+        `Una vez cerrado, NO se podrán modificar los cargos ni sus adjudicaciones (quedará en archivo de solo lectura).`
+    );
+    if (!ok) return;
+
+    setClosingInProgress(true);
+    try {
+      await cerrarConcurso(activeConcursoObj.id);
+      showNotice(`Concurso "${activeConcursoObj.titulo}" cerrado e inhabilitado para modificaciones.`, 'success');
+    } catch (err) {
+      showNotice(`Error al cerrar concurso: ${err?.message || 'desconocido'}`);
+    } finally {
+      setClosingInProgress(false);
+    }
+  };
+
   const handleExportCSV = () => {
-    const headers = ['Orden', 'Región', 'Establecimiento', 'B.P.', 'Cat.', 'Mod.', 'Zona', 'Jornada', 'Localidad', 'Origen', 'Estado', 'Concurso Adjudicación', 'Titular Nombre', 'Titular DNI', 'Reserva Nombre', 'Reserva DNI', 'Normativa'];
-    const rows = cargos.map(c => [
+    const headers = [
+      'Orden',
+      'Región',
+      'Establecimiento',
+      'B.P.',
+      'Cat.',
+      'Mod.',
+      'Zona',
+      'Jornada',
+      'Localidad',
+      'Origen',
+      'Estado',
+      'Concurso',
+      'Titular Nombre',
+      'Titular DNI',
+      'Reserva Nombre',
+      'Reserva DNI',
+      'Normativa'
+    ];
+    const tituloConcurso = activeConcursoObj?.titulo || 'Concurso';
+    const rows = cargos.map((c) => [
       c.orden,
       `"${c.region || ''}"`,
       `"${c.nombre || ''}"`,
@@ -209,7 +279,7 @@ export function AdminDashboard({ onNavigate }) {
       `"${c.localidad || ''}"`,
       `"${c.origen || ''}"`,
       c.estado,
-      c.concurso_asignacion === 'traslado' ? 'Traslado Definitivo' : c.concurso_asignacion === 'ingreso' ? 'Ingreso a la Docencia' : '',
+      `"${tituloConcurso}"`,
       `"${c.titular_nombre || ''}"`,
       `"${c.titular_dni || ''}"`,
       `"${c.reserva_nombre || ''}"`,
@@ -217,12 +287,13 @@ export function AdminDashboard({ onNavigate }) {
       `"${c.etiqueta_normativa || ''}"`
     ]);
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `Acta_Concurso_Cargos_${new Date().toISOString().slice(0, 10)}.csv`);
+    const safeSlug = activeConcursoObj?.slug || 'concurso';
+    link.setAttribute('download', `Acta_${safeSlug}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -242,13 +313,14 @@ export function AdminDashboard({ onNavigate }) {
       {undoNotice && (
         <div className="bg-amber-500 text-slate-950 px-4 py-2 font-bold text-xs flex items-center justify-between shadow-lg">
           <div className="flex items-center gap-2 max-w-7xl mx-auto w-full">
-            <RotateCcw className="w-4 h-4 animate-spin" />
+            <RotateCcw className="w-4 h-4" />
             <span>{undoNotice}</span>
           </div>
         </div>
       )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6">
+        {/* Cabecera */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 border-b border-slate-800 pb-4 sm:pb-5">
           <div>
             <div className="flex items-center flex-wrap gap-2 mb-1">
@@ -257,50 +329,99 @@ export function AdminDashboard({ onNavigate }) {
               </span>
               <span className="text-xs text-slate-400 truncate max-w-full">
                 Sesión: <strong className="text-slate-200">{sessionUser?.email || 'Administrador'}</strong>
+                {userRole && (
+                  <span className="ml-2 px-2 py-0.5 rounded bg-slate-800 text-[10px] font-black uppercase text-amber-300 border border-slate-700">
+                    {userRole}
+                  </span>
+                )}
               </span>
             </div>
             <h1 className="text-xl sm:text-3xl font-extrabold text-white leading-tight">
-              Gestor de Vacantes y Adjudicaciones en Tiempo Real
+              Gestor de Concursos, Vacantes y Adjudicaciones
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Concurso N° 55 (Traslado Definitivo) y Concurso N° 47 (Ingreso a la Docencia) • Ley 647-E
+              {activeConcursoObj
+                ? `${activeConcursoObj.titulo} • ${reglasActivas.label}`
+                : 'Seleccioná o creá un concurso para comenzar'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-black transition-all shadow-md ${
-                undoStack.length > 0
-                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-950/40 ring-2 ring-amber-400/50'
-                  : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50 border border-slate-700'
-              }`}
-              title="Corregir de inmediato el último clic accidental"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Deshacer ({undoStack.length})</span>
-            </button>
+            {isSuperAdmin && (
+              <>
+                <button
+                  onClick={() => setIsNuevoConcursoOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nuevo Concurso</span>
+                </button>
+                <button
+                  onClick={() => setIsOperadoresOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition-colors"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>Operadores</span>
+                </button>
+              </>
+            )}
+
+            {canEditCurrent && (
+              <>
+                <button
+                  onClick={() => setIsAspirantesOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-md transition-colors"
+                >
+                  <Users className="w-4 h-4" />
+                  <span>Aspirantes ({aspirantes.length})</span>
+                </button>
+
+                <button
+                  onClick={() => setIsPdfModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-md transition-colors"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Importar Cargos</span>
+                </button>
+
+                <button
+                  onClick={handleUndo}
+                  disabled={undoStack.length === 0}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all shadow-md ${
+                    undoStack.length > 0
+                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50 border border-slate-700'
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Deshacer ({undoStack.length})</span>
+                </button>
+              </>
+            )}
+
+            {isAdminOrSuper && activeConcursoObj && !isClosed && (
+              <button
+                onClick={handleCerrarConcurso}
+                disabled={closingInProgress}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/60 hover:bg-rose-900 text-rose-200 border border-rose-700/60 transition-colors"
+                title="Finalizar e inhabilitar modificaciones en este concurso"
+              >
+                <Lock className="w-4 h-4" />
+                <span>{closingInProgress ? 'Cerrando...' : 'Cerrar Concurso'}</span>
+              </button>
+            )}
 
             <button
               onClick={() => setShowHistoryModal(true)}
-              className="p-2.5 sm:p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+              className="p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
               title="Ver historial de últimos movimientos"
             >
               <History className="w-4 h-4" />
             </button>
 
             <button
-              onClick={() => setIsPdfModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-950/40 transition-colors"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Importar PDF / Normas</span>
-            </button>
-
-            <button
               onClick={handleExportCSV}
-              className="p-2.5 sm:p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+              className="p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
               title="Descargar Acta en CSV / Excel"
             >
               <Download className="w-4 h-4" />
@@ -308,7 +429,7 @@ export function AdminDashboard({ onNavigate }) {
 
             <button
               onClick={logoutAdmin}
-              className="p-2.5 sm:p-2 rounded-xl text-rose-400 hover:text-rose-300 bg-rose-950/30 hover:bg-rose-950/60 border border-rose-800/40 transition-colors"
+              className="p-2 rounded-xl text-rose-400 hover:text-rose-300 bg-rose-950/30 hover:bg-rose-950/60 border border-rose-800/40 transition-colors"
               title="Cerrar sesión"
             >
               <LogOut className="w-4 h-4" />
@@ -316,144 +437,117 @@ export function AdminDashboard({ onNavigate }) {
           </div>
         </div>
 
-        {/* SELECTOR DE CONCURSO ACTIVO PARA OPERAR */}
+        {/* SELECTOR DINÁMICO DE CONCURSOS */}
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 shadow-lg">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
             <div>
               <span className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                 <Layers className="w-4 h-4" />
-                Configuración del Concurso en Operación:
+                Concursos Disponibles ({concursos.length}):
               </span>
               <p className="text-xs text-slate-400 mt-0.5">
-                Seleccione el concurso activo para registrar adjudicaciones y reservas según las reglas normativas.
+                Seleccioná el concurso para operar o consultar su archivo.
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-400">Modo activo:</span>
-              <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${
-                activeConcurso === 'traslado'
-                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
-                  : 'bg-purple-500/20 text-purple-300 border-purple-500/40'
-              }`}>
-                {activeConcurso === 'traslado' ? 'Traslado Definitivo' : 'Ingreso a la Docencia'}
+            {activeConcursoObj && (
+              <span
+                className={`px-2.5 py-1 rounded-full text-xs font-black border self-start sm:self-auto ${
+                  isClosed
+                    ? 'bg-slate-800 text-slate-300 border-slate-600'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                }`}
+              >
+                {isClosed ? 'CERRADO (SOLO LECTURA)' : `ACTIVO • ${reglasActivas.label}`}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {concursos.map((c) => {
+              const isSelected = c.id === activeConcursoObj?.id;
+              const tipoMeta = getTipoConcursoMeta(c.tipo_id, tiposConcurso);
+              const TipoIcon = getTipoIcon(c.tipo_id);
+              const cStats = getStatsForConcurso(c.id, c.tipo_id);
+              const opPermitido = canOperateConcurso(c.id);
+
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setActiveConcursoId(c.id)}
+                  className={`p-3.5 rounded-xl border text-left transition-all relative ${
+                    isSelected
+                      ? 'bg-sky-950/60 border-sky-400 ring-2 ring-sky-400/40 shadow-xl'
+                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`p-2 rounded-xl flex-shrink-0 ${
+                          isSelected ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <TipoIcon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-extrabold text-white text-xs sm:text-sm truncate">
+                          {c.titulo}
+                        </h3>
+                        <span className="text-[11px] text-sky-300 font-medium block truncate">
+                          {tipoMeta.shortLabel || tipoMeta.label} • {c.anio}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-black uppercase flex-shrink-0 ${
+                        c.estado === 'cerrado'
+                          ? 'bg-slate-800 text-slate-400'
+                          : isSelected
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'bg-emerald-950 text-emerald-400 border border-emerald-700/50'
+                      }`}
+                    >
+                      {c.estado === 'cerrado' ? 'CERRADO' : isSelected ? 'ACTIVO' : 'ABRIR'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>
+                      Cargos: <strong className="text-white font-mono">{cStats.total}</strong> • Adj:{' '}
+                      <strong className="text-amber-300 font-mono">{cStats.asignadas}</strong>
+                    </span>
+                    {!opPermitido && c.estado !== 'cerrado' && (
+                      <span className="text-rose-400 font-semibold">Solo lectura</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Banner informativo */}
+          {isClosed ? (
+            <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center gap-2.5 text-xs text-slate-200">
+              <Lock className="w-5 h-5 text-amber-400 flex-shrink-0" />
+              <span>
+                <strong>Concurso cerrado:</strong> Los datos y adjudicaciones están preservados en modo solo lectura. No se permiten cambios.
               </span>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Opción 1: Traslado Definitivo */}
-            <button
-              type="button"
-              onClick={() => setActiveConcurso('traslado')}
-              className={`p-3.5 rounded-xl border text-left transition-all relative overflow-hidden ${
-                activeConcurso === 'traslado'
-                  ? 'bg-gradient-to-br from-sky-950/80 via-sky-900/40 to-slate-900 border-sky-400 ring-2 ring-sky-400/40 shadow-xl'
-                  : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-75 hover:opacity-100'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className={`p-2 rounded-xl ${
-                    activeConcurso === 'traslado' ? 'bg-sky-500 text-slate-950 font-black' : 'bg-slate-800 text-slate-400'
-                  }`}>
-                    <ArrowRightLeft className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-white text-sm">
-                      Concurso de Traslado Definitivo
-                    </h3>
-                    <span className="text-[11px] text-sky-300 font-medium block">
-                      Hasta 50% de vacantes • Sin reservas
-                    </span>
-                  </div>
-                </div>
-                <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
-                  activeConcurso === 'traslado'
-                    ? 'bg-sky-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {activeConcurso === 'traslado' ? 'ACTIVO' : 'SELECCIONAR'}
-                </span>
-              </div>
-
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                <span className="text-slate-400">
-                  Cupo adjudicado: <strong className="text-white font-mono">{stats.asignadasTraslado}</strong> / {stats.cupoMaximoTraslado} ({stats.cupoRestanteTraslado} restan)
-                </span>
-                <span className="font-semibold text-rose-300 text-[11px]">
-                  • Sin reservas
-                </span>
-              </div>
-            </button>
-
-            {/* Opción 2: Ingreso a la Docencia */}
-            <button
-              type="button"
-              onClick={() => setActiveConcurso('ingreso')}
-              className={`p-3.5 rounded-xl border text-left transition-all relative overflow-hidden ${
-                activeConcurso === 'ingreso'
-                  ? 'bg-gradient-to-br from-purple-950/80 via-purple-900/40 to-slate-900 border-purple-400 ring-2 ring-purple-400/40 shadow-xl'
-                  : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-75 hover:opacity-100'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className={`p-2 rounded-xl ${
-                    activeConcurso === 'ingreso' ? 'bg-purple-500 text-white font-black' : 'bg-slate-800 text-slate-400'
-                  }`}>
-                    <GraduationCap className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-white text-sm">
-                      Concurso de Ingreso a la Docencia
-                    </h3>
-                    <span className="text-[11px] text-purple-300 font-medium block">
-                      Vacantes restantes • Con reservas de ingreso
-                    </span>
-                  </div>
-                </div>
-                <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
-                  activeConcurso === 'ingreso'
-                    ? 'bg-purple-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {activeConcurso === 'ingreso' ? 'ACTIVO' : 'SELECCIONAR'}
-                </span>
-              </div>
-
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                <span className="text-slate-400">
-                  Adjudicadas: <strong className="text-white font-mono">{stats.asignadasIngreso}</strong> • Reservas: <strong className="text-white font-mono">{stats.reservadasIngreso}</strong>
-                </span>
-                <span className="font-semibold text-emerald-400 text-[11px]">
-                  • Admite reservas
-                </span>
-              </div>
-            </button>
-          </div>
-
-          {/* Banner informativo de normas operativas */}
-          {activeConcurso === 'traslado' ? (
-            stats.isCupoTrasladoAlcanzado ? (
-              <div className="p-3 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center gap-2.5 text-xs text-amber-200">
-                <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
-                <span>
-                  <strong>¡Cupo máximo del 50% alcanzado!</strong> Se han cubierto {stats.cupoMaximoTraslado} cargos para Traslado Definitivo. Para continuar con los cargos restantes, seleccione el <strong>Concurso de Ingreso a la Docencia</strong>.
-                </span>
-              </div>
-            ) : (
-              <div className="p-3 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center gap-2.5 text-xs text-sky-200">
-                <Info className="w-5 h-5 text-sky-400 flex-shrink-0" />
-                <span>
-                  <strong>Modo Traslado Definitivo activo:</strong> Se puede cubrir hasta el 50% de la totalidad de vacantes ({stats.cupoRestanteTraslado} disponibles en este cupo). En este concurso los cargos no admiten reservas (Ley 647-E).
-                </span>
-              </div>
-            )
-          ) : (
-            <div className="p-3 rounded-xl bg-purple-950/40 border border-purple-800/60 flex items-center gap-2.5 text-xs text-purple-200">
-              <Info className="w-5 h-5 text-purple-400 flex-shrink-0" />
+          ) : !hasOperatePermission ? (
+            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-2.5 text-xs text-rose-200">
+              <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0" />
               <span>
-                <strong>Modo Ingreso a la Docencia activo:</strong> Se adjudican las vacantes disponibles restantes. En este concurso SÍ se pueden tomar reservas (2° aspirante) exclusivamente sobre los cargos adjudicados en esta etapa.
+                Tu usuario operador no tiene asignado este concurso. Solo podés visualizarlo.
+              </span>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center gap-2.5 text-xs text-sky-200">
+              <Info className="w-5 h-5 text-sky-400 flex-shrink-0" />
+              <span>
+                <strong>{reglasActivas.label}:</strong> {reglasActivas.descripcion}
+                {reglasActivas.tieneCupoPorcentaje &&
+                  ` (Cupo ${reglasActivas.cupoPorcentaje}%: ${stats.asignadas}/${stats.cupoMaximoTraslado}, restan ${stats.cupoRestanteTraslado})`}
               </span>
             </div>
           )}
@@ -461,10 +555,13 @@ export function AdminDashboard({ onNavigate }) {
 
         <StatCounters projectorMode={false} />
 
+        {/* Buscador y filtros */}
         <div className="p-4 sm:p-5 rounded-2xl bg-slate-900 border border-slate-700/80 shadow-xl space-y-4">
-          {/* Buscador destacado de cargos */}
           <div className="space-y-1.5">
-            <label htmlFor="admin-cargo-search" className="text-xs font-black uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+            <label
+              htmlFor="admin-cargo-search"
+              className="text-xs font-black uppercase tracking-wider text-sky-400 flex items-center gap-1.5"
+            >
               <Search className="w-3.5 h-3.5" />
               Buscador Rápido de Cargos
             </label>
@@ -477,7 +574,7 @@ export function AdminDashboard({ onNavigate }) {
                 placeholder="Buscar orden, biblioteca, localidad o B.P..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-slate-950 border-2 border-sky-500/50 rounded-xl sm:rounded-2xl pl-11 sm:pl-14 pr-10 sm:pr-12 py-3 sm:py-4 text-sm sm:text-xl font-semibold text-white placeholder-slate-400 shadow-lg shadow-sky-950/30 focus:outline-none focus:border-sky-400 focus:ring-4 focus:ring-sky-500/25 transition-all"
+                className="w-full bg-slate-950 border-2 border-sky-500/50 rounded-xl sm:rounded-2xl pl-11 sm:pl-14 pr-10 sm:pr-12 py-3 sm:py-4 text-sm sm:text-xl font-semibold text-white placeholder-slate-400 shadow-lg focus:outline-none focus:border-sky-400"
               />
               {searchTerm && (
                 <button
@@ -486,8 +583,7 @@ export function AdminDashboard({ onNavigate }) {
                     setSearchTerm('');
                     focusSearchInput(false);
                   }}
-                  title="Limpiar búsqueda"
-                  className="absolute right-4 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                  className="absolute right-4 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -503,9 +599,13 @@ export function AdminDashboard({ onNavigate }) {
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500"
               >
                 <option value="todas">Todas las Regiones Educativas</option>
-                {regionesDisponibles.filter(r => r !== 'todas').map(reg => (
-                  <option key={reg} value={reg}>{reg}</option>
-                ))}
+                {regionesDisponibles
+                  .filter((r) => r !== 'todas')
+                  .map((reg) => (
+                    <option key={reg} value={reg}>
+                      {reg}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -513,20 +613,18 @@ export function AdminDashboard({ onNavigate }) {
               <div className="flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
                 <button
                   onClick={() => setViewMode('cards')}
-                  className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors ${
+                  className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 ${
                     viewMode === 'cards' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
-                  title="Vista de Tarjetas Grandes"
                 >
                   <LayoutGrid className="w-4 h-4" />
                   <span className="hidden sm:inline">Tarjetas</span>
                 </button>
                 <button
                   onClick={() => setViewMode('table')}
-                  className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors ${
+                  className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 ${
                     viewMode === 'table' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
-                  title="Vista de Tabla Rápida"
                 >
                   <TableIcon className="w-4 h-4" />
                   <span className="hidden sm:inline">Tabla</span>
@@ -543,24 +641,23 @@ export function AdminDashboard({ onNavigate }) {
               { id: 'todos', label: 'Todos' },
               { id: 'disponible', label: `Disponibles (${stats.disponibles})` },
               { id: 'asignada', label: `Adjudicadas (${stats.asignadas})` },
-              { id: 'reservada', label: `Reservadas (${stats.reservadas})` },
+              ...(reglasActivas.permiteReservas
+                ? [{ id: 'reservada', label: `Reservadas (${stats.reservadas})` }]
+                : []),
               { id: 'no_habilitada', label: `Desafectadas (${stats.noHabilitadas})` }
-            ].map(btn => {
-              const active = selectedEstado === btn.id;
-              return (
-                <button
-                  key={btn.id}
-                  onClick={() => setSelectedEstado(btn.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border whitespace-nowrap ${
-                    active
-                      ? 'bg-sky-600 text-white border-sky-400 shadow-md'
-                      : 'bg-slate-800/80 hover:bg-slate-800 text-slate-300 border-slate-700/80'
-                  }`}
-                >
-                  {btn.label}
-                </button>
-              );
-            })}
+            ].map((btn) => (
+              <button
+                key={btn.id}
+                onClick={() => setSelectedEstado(btn.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border whitespace-nowrap ${
+                  selectedEstado === btn.id
+                    ? 'bg-sky-600 text-white border-sky-400 shadow-md'
+                    : 'bg-slate-800/80 hover:bg-slate-800 text-slate-300 border-slate-700/80'
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -572,9 +669,9 @@ export function AdminDashboard({ onNavigate }) {
         ) : filteredCargos.length === 0 ? (
           <div className="text-center py-16 bg-slate-900/50 rounded-2xl border border-slate-800 p-8 space-y-3">
             <Search className="w-10 h-10 text-slate-600 mx-auto" />
-            <h3 className="text-lg font-bold text-white">No hay vacantes coincidentes</h3>
+            <h3 className="text-lg font-bold text-white">No hay vacantes en este concurso</h3>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Revisa los filtros aplicados o limpia la búsqueda.
+              Podés cargar cargos desde el botón "Importar Cargos" o revisar los filtros aplicados.
             </p>
           </div>
         ) : viewMode === 'cards' ? (
@@ -583,7 +680,7 @@ export function AdminDashboard({ onNavigate }) {
               <CargoCard
                 key={cargo.id || cargo.orden}
                 cargo={cargo}
-                adminMode={true}
+                adminMode={canEditCurrent}
                 isRecentlyUpdated={cargo.id === lastUpdatedId}
                 onSelect={(c) => setSelectedCargoForDetail(c)}
                 onQuickAction={handleQuickAction}
@@ -599,10 +696,10 @@ export function AdminDashboard({ onNavigate }) {
                   <th className="p-3">Establecimiento / Biblioteca</th>
                   <th className="p-3">Localidad</th>
                   <th className="p-3">Región</th>
-                  <th className="p-3">Estado Actual</th>
-                  <th className="p-3">Titular Adjudicado</th>
+                  <th className="p-3">Estado</th>
+                  <th className="p-3">Titular</th>
                   <th className="p-3">Reserva</th>
-                  <th className="p-3 text-right">Acciones Rápidas</th>
+                  {canEditCurrent && <th className="p-3 text-right">Acciones</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 font-medium">
@@ -620,45 +717,13 @@ export function AdminDashboard({ onNavigate }) {
                     <td className="p-3">
                       <div className="font-bold text-white line-clamp-1">{cargo.nombre}</div>
                       {cargo.bp && <span className="text-[11px] text-sky-300 font-mono">B.P. {cargo.bp}</span>}
-                      {cargo.etiqueta_normativa && (
-                        <span className="ml-2 text-[10px] text-amber-400 font-semibold">
-                          • {cargo.etiqueta_normativa}
-                        </span>
-                      )}
                     </td>
-                    <td className="p-3 font-semibold text-rose-300">
-                      {cargo.localidad}
-                    </td>
-                    <td className="p-3 text-slate-400 truncate max-w-[150px]">
-                      {cargo.region}
-                    </td>
+                    <td className="p-3 font-semibold text-rose-300">{cargo.localidad}</td>
+                    <td className="p-3 text-slate-400 truncate max-w-[150px]">{cargo.region}</td>
                     <td className="p-3">
-                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                        cargo.estado === 'disponible'
-                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/50'
-                          : cargo.estado === 'asignada'
-                          ? (cargo.concurso_asignacion === 'traslado' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-amber-500 text-slate-950 border-amber-400')
-                          : cargo.estado === 'reservada'
-                          ? 'bg-rose-600 text-white border-rose-500'
-                          : 'bg-slate-800 text-slate-400 border-slate-700'
-                      }`}>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border bg-slate-800 text-slate-200 border-slate-700">
                         {cargo.estado === 'asignada' ? 'Adjudicada' : cargo.estado}
                       </span>
-                    </td>
-                    <td className="p-3">
-                      {cargo.concurso_asignacion === 'traslado' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-950 text-sky-300 border border-sky-500/50 shadow-sm">
-                          <ArrowRightLeft className="w-3 h-3 text-sky-400" />
-                          Traslado
-                        </span>
-                      ) : cargo.concurso_asignacion === 'ingreso' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-950 text-purple-300 border border-purple-500/50 shadow-sm">
-                          <GraduationCap className="w-3 h-3 text-purple-400" />
-                          Ingreso
-                        </span>
-                      ) : (
-                        <span className="text-slate-500 font-mono text-[11px]">—</span>
-                      )}
                     </td>
                     <td className="p-3 font-mono text-amber-200 truncate max-w-[140px]">
                       {cargo.titular_nombre || '—'}
@@ -666,56 +731,54 @@ export function AdminDashboard({ onNavigate }) {
                     <td className="p-3 font-mono text-rose-200 truncate max-w-[140px]">
                       {cargo.reserva_nombre || '—'}
                     </td>
-                    <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1.5">
-                        {cargo.estado === 'disponible' && (
-                          <button
-                            onClick={() => handleQuickAction(cargo, 'asignar')}
-                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
-                          >
-                            Adjudicar
-                          </button>
-                        )}
-                        {cargo.estado === 'asignada' && (
-                          <>
-                            {cargo.concurso_asignacion === 'traslado' ? (
-                              <span className="text-[10px] text-sky-300 font-semibold bg-sky-950/60 px-2 py-1 rounded border border-sky-800">
-                                Sin reserva
-                              </span>
-                            ) : (
+                    {canEditCurrent && (
+                      <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {cargo.estado === 'disponible' && (
+                            <button
+                              onClick={() => handleQuickAction(cargo, 'asignar')}
+                              className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950"
+                            >
+                              Adjudicar
+                            </button>
+                          )}
+                          {cargo.estado === 'asignada' && (
+                            <>
+                              {reglasActivas.permiteReservas && (
+                                <button
+                                  onClick={() => handleQuickAction(cargo, 'reservar')}
+                                  className="px-2 py-1 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white"
+                                >
+                                  Reserva
+                                </button>
+                              )}
                               <button
-                                onClick={() => handleQuickAction(cargo, 'reservar')}
-                                className="px-2 py-1 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white transition-colors"
+                                onClick={() => handleQuickAction(cargo, 'liberar')}
+                                className="px-2 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
                               >
-                                Reserva
+                                Liberar
                               </button>
-                            )}
+                            </>
+                          )}
+                          {cargo.estado === 'reservada' && (
                             <button
                               onClick={() => handleQuickAction(cargo, 'liberar')}
-                              className="px-2 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+                              className="px-2.5 py-1 text-xs font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-600/50"
                             >
                               Liberar
                             </button>
-                          </>
-                        )}
-                        {cargo.estado === 'reservada' && (
-                          <button
-                            onClick={() => handleQuickAction(cargo, 'liberar')}
-                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-600/50 transition-colors"
-                          >
-                            Liberar
-                          </button>
-                        )}
-                        {cargo.estado === 'no_habilitada' && (
-                          <button
-                            onClick={() => handleQuickAction(cargo, 'habilitar')}
-                            className="px-2 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
-                          >
-                            Habilitar
-                          </button>
-                        )}
-                      </div>
-                    </td>
+                          )}
+                          {cargo.estado === 'no_habilitada' && (
+                            <button
+                              onClick={() => handleQuickAction(cargo, 'habilitar')}
+                              className="px-2 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                            >
+                              Habilitar
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -742,7 +805,7 @@ export function AdminDashboard({ onNavigate }) {
           setSelectedCargoForDetail(null);
           focusSearchInput(true);
         }}
-        isAdmin={true}
+        isAdmin={canEditCurrent}
         onSave={async (cargoId, updateData, options) => {
           const ok = await updateCargo(cargoId, updateData, options);
           if (ok && soundEnabled) {
@@ -757,17 +820,33 @@ export function AdminDashboard({ onNavigate }) {
       <PdfImportModal
         isOpen={isPdfModalOpen}
         onClose={() => setIsPdfModalOpen(false)}
-        onSaveBatch={(batch) => batchSaveCargos(batch)}
+        onSaveBatch={(batch, targetConcursoId) => batchSaveCargos(batch, targetConcursoId)}
+      />
+
+      <NuevoConcursoModal
+        isOpen={isNuevoConcursoOpen}
+        onClose={() => setIsNuevoConcursoOpen(false)}
+      />
+
+      <AspirantesImportModal
+        isOpen={isAspirantesOpen}
+        onClose={() => setIsAspirantesOpen(false)}
+        initialConcursoId={activeConcursoObj?.id}
+      />
+
+      <OperadoresPanel
+        isOpen={isOperadoresOpen}
+        onClose={() => setIsOperadoresOpen(false)}
       />
 
       {showHistoryModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
-          <div className="relative w-full max-w-xl bg-slate-900 border border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 max-h-[85vh] sm:max-h-[80vh] flex flex-col">
+          <div className="relative w-full max-w-xl bg-slate-900 border border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
               <div className="flex items-center gap-2">
                 <History className="w-5 h-5 text-amber-400" />
                 <h3 className="font-extrabold text-white text-base">
-                  Historial de Movimientos del Acto ({undoStack.length})
+                  Historial de Movimientos ({undoStack.length})
                 </h3>
               </div>
               <button
@@ -777,7 +856,6 @@ export function AdminDashboard({ onNavigate }) {
                 <X className="w-5 h-5" />
               </button>
             </div>
-
             <div className="flex-1 overflow-y-auto space-y-2">
               {undoStack.length === 0 ? (
                 <p className="text-center py-8 text-xs text-slate-500">
@@ -790,12 +868,8 @@ export function AdminDashboard({ onNavigate }) {
                     className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs flex items-center justify-between gap-3"
                   >
                     <div>
-                      <span className="font-bold text-white block">
-                        {item.description}
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        {item.cargoNombre}
-                      </span>
+                      <span className="font-bold text-white block">{item.description}</span>
+                      <span className="text-[11px] text-slate-400">{item.cargoNombre}</span>
                     </div>
                     <span className="text-[10px] text-slate-500 font-mono">
                       {new Date(item.timestamp).toLocaleTimeString()}
@@ -804,34 +878,8 @@ export function AdminDashboard({ onNavigate }) {
                 ))
               )}
             </div>
-
-            <div className="pt-4 border-t border-slate-800 flex justify-between items-center">
-              <button
-                onClick={resetToOfficial}
-                className="text-xs text-rose-400 hover:text-rose-300 font-bold"
-              >
-                Restablecer a Datos Oficiales Iniciales
-              </button>
-              <button
-                onClick={() => setShowHistoryModal(false)}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-800 text-slate-200 hover:bg-slate-700"
-              >
-                Cerrar
-              </button>
-            </div>
           </div>
         </div>
-      )}
-
-      {/* Botón flotante de Deshacer rápido en móvil */}
-      {undoStack.length > 0 && (
-        <button
-          onClick={handleUndo}
-          className="sm:hidden fixed bottom-4 right-4 z-40 flex items-center gap-2 px-4 py-3 rounded-full text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-2xl shadow-amber-950/60 ring-2 ring-amber-300/60 active:scale-95 transition-transform"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>Deshacer ({undoStack.length})</span>
-        </button>
       )}
     </div>
   );

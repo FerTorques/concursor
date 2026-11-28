@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useCargos } from '../context/CargosContext';
-import { User, UserCheck, X, Check, ArrowRightLeft, GraduationCap } from 'lucide-react';
+import { User, UserCheck, X, Check, ArrowRightLeft, GraduationCap, TrendingUp, Briefcase, Search } from 'lucide-react';
 
 export function QuickActionModal({
   isOpen,
@@ -9,22 +9,43 @@ export function QuickActionModal({
   onClose,
   onConfirm
 }) {
-  const { activeConcurso } = useCargos();
+  const { activeConcursoObj, reglasActivas, aspirantes } = useCargos();
   const [nombre, setNombre] = useState('');
   const [dni, setDni] = useState('');
+  const [aspQuery, setAspQuery] = useState('');
   const inputRef = useRef(null);
 
   useEffect(() => {
     if (cargo && isOpen) {
       setNombre(actionType === 'asignar' ? cargo.titular_nombre || '' : cargo.reserva_nombre || '');
       setDni(actionType === 'asignar' ? cargo.titular_dni || '' : cargo.reserva_dni || '');
+      setAspQuery('');
       setTimeout(() => {
         inputRef.current?.focus();
       }, 50);
     }
   }, [cargo, isOpen, actionType]);
 
+  const filteredAspirantes = useMemo(() => {
+    if (!aspirantes || aspirantes.length === 0) return [];
+    const q = aspQuery.trim().toLowerCase();
+    if (!q) return aspirantes.slice(0, 8);
+    return aspirantes
+      .filter(
+        (a) =>
+          a.apellido_nombres.toLowerCase().includes(q) ||
+          a.dni.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [aspirantes, aspQuery]);
+
   if (!isOpen || !cargo) return null;
+
+  const handleSelectAspirante = (asp) => {
+    setNombre(asp.apellido_nombres);
+    setDni(asp.dni);
+    setAspQuery('');
+  };
 
   const handleSubmit = (e) => {
     e?.preventDefault();
@@ -33,30 +54,39 @@ export function QuickActionModal({
       actionType,
       nombre: nombre.trim(),
       dni: dni.trim(),
-      concurso_asignacion: actionType === 'asignar' 
-        ? (cargo.concurso_asignacion || activeConcurso)
-        : cargo.concurso_asignacion
+      concurso_asignacion:
+        actionType === 'asignar'
+          ? cargo.concurso_asignacion || (reglasActivas.tipoId === 'traslado_comun' ? 'traslado' : reglasActivas.tipoId)
+          : cargo.concurso_asignacion
     });
     onClose();
   };
 
   const isAsignar = actionType === 'asignar';
-  const targetConcurso = isAsignar ? activeConcurso : cargo.concurso_asignacion;
+  const tipoId = reglasActivas.tipoId;
+  const TipoIcon =
+    tipoId === 'ingreso'
+      ? GraduationCap
+      : tipoId === 'ascenso_jerarquia'
+      ? TrendingUp
+      : tipoId === 'traslado_directores'
+      ? Briefcase
+      : ArrowRightLeft;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
-      <div className={`relative w-full max-w-md bg-slate-900 border rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 ${
-        isAsignar 
-          ? (targetConcurso === 'traslado' ? 'border-sky-500/80' : 'border-amber-500/80')
-          : 'border-rose-500/80'
-      }`}>
+      <div
+        className={`relative w-full max-w-md bg-slate-900 border rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 ${
+          isAsignar ? 'border-sky-500/80' : 'border-rose-500/80'
+        }`}
+      >
         <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className={`p-2 rounded-xl ${
-              isAsignar 
-                ? (targetConcurso === 'traslado' ? 'bg-sky-500/20 text-sky-400' : 'bg-amber-500/20 text-amber-400')
-                : 'bg-rose-500/20 text-rose-400'
-            }`}>
+            <div
+              className={`p-2 rounded-xl ${
+                isAsignar ? 'bg-sky-500/20 text-sky-400' : 'bg-rose-500/20 text-rose-400'
+              }`}
+            >
               {isAsignar ? <User className="w-6 h-6" /> : <UserCheck className="w-6 h-6" />}
             </div>
             <div>
@@ -68,29 +98,55 @@ export function QuickActionModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Indicador de Concurso activo */}
-        <div className="mb-4">
-          {targetConcurso === 'traslado' ? (
-            <div className="p-2.5 rounded-xl bg-sky-950/60 border border-sky-800/60 flex items-center gap-2 text-xs text-sky-300">
-              <ArrowRightLeft className="w-4 h-4 text-sky-400 flex-shrink-0" />
-              <span>
-                Operando en: <strong>1° Concurso de Traslado Definitivo</strong> (Sin reservas)
-              </span>
-            </div>
-          ) : (
-            <div className="p-2.5 rounded-xl bg-purple-950/60 border border-purple-800/60 flex items-center gap-2 text-xs text-purple-300">
-              <GraduationCap className="w-4 h-4 text-purple-400 flex-shrink-0" />
-              <span>
-                Operando en: <strong>2° Concurso de Ingreso a la Docencia</strong>
-              </span>
-            </div>
-          )}
+        {/* Indicador del Concurso activo */}
+        <div className="mb-4 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center gap-2 text-xs text-slate-300">
+          <TipoIcon className="w-4 h-4 text-sky-400 flex-shrink-0" />
+          <span className="truncate">
+            Operando en: <strong className="text-white">{activeConcursoObj?.titulo || reglasActivas.label}</strong>
+          </span>
         </div>
+
+        {/* Selector de aspirante desde lista importada */}
+        {aspirantes && aspirantes.length > 0 && (
+          <div className="mb-4 p-3 rounded-xl bg-purple-950/25 border border-purple-800/50 space-y-2">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+              <Search className="w-3.5 h-3.5" />
+              Buscar en lista de aspirantes ({aspirantes.length})
+            </label>
+            <input
+              type="text"
+              placeholder="Filtrar por Apellido o DNI..."
+              value={aspQuery}
+              onChange={(e) => setAspQuery(e.target.value)}
+              className="w-full bg-slate-950 border border-purple-700/60 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-400"
+            />
+            {filteredAspirantes.length > 0 && (
+              <div className="max-h-32 overflow-y-auto divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950">
+                {filteredAspirantes.map((asp) => (
+                  <button
+                    key={asp.id || asp.dni}
+                    type="button"
+                    onClick={() => handleSelectAspirante(asp)}
+                    className="w-full px-2.5 py-1.5 text-left text-xs hover:bg-purple-900/40 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span className="font-semibold text-white truncate">{asp.apellido_nombres}</span>
+                    <span className="font-mono text-[11px] text-purple-300 flex-shrink-0">
+                      DNI {asp.dni}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -133,9 +189,7 @@ export function QuickActionModal({
               type="submit"
               className={`flex-1 sm:flex-none px-5 py-3 sm:py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${
                 isAsignar
-                  ? (targetConcurso === 'traslado' 
-                      ? 'bg-sky-600 hover:bg-sky-500 text-white shadow-sky-950/40' 
-                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-950/40')
+                  ? 'bg-sky-600 hover:bg-sky-500 text-white shadow-sky-950/40'
                   : 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-950/40'
               }`}
             >

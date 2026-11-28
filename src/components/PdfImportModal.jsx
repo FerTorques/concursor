@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useCargos } from '../context/CargosContext';
 import { parsearPdfPlanilla } from '../lib/pdfParser';
 import { aplicarReglasNormativas } from '../lib/normativeRules';
 import { 
@@ -15,6 +16,8 @@ import {
 } from 'lucide-react';
 
 export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
+  const { concursos, activeConcursoId } = useCargos();
+  const [targetConcursoId, setTargetConcursoId] = useState(activeConcursoId || '');
   const [file, setFile] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [parseReport, setParseReport] = useState(null);
@@ -22,7 +25,15 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
   const [errorMsg, setErrorMsg] = useState(null);
   const [activeTab, setActiveTab] = useState('upload'); // 'upload' | 'preview' | 'logs'
 
+  useEffect(() => {
+    if (isOpen && activeConcursoId) {
+      setTargetConcursoId(activeConcursoId);
+    }
+  }, [isOpen, activeConcursoId]);
+
   if (!isOpen) return null;
+
+  const concursosAbiertos = concursos.filter((c) => c.estado !== 'cerrado');
 
   const handleFileChange = async (selectedFile) => {
     if (!selectedFile) return;
@@ -109,7 +120,7 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
 
   const handleConfirmAndSave = () => {
     if (previewRows.length === 0) return;
-    onSaveBatch(previewRows);
+    onSaveBatch(previewRows, targetConcursoId || activeConcursoId);
     onClose();
   };
 
@@ -134,6 +145,24 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
           <button onClick={onClose} className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800">
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Selector de Concurso Destino */}
+        <div className="px-6 py-3 bg-slate-950/60 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <label className="text-xs font-bold uppercase tracking-wider text-sky-400">
+            Aplicar cargos en el concurso:
+          </label>
+          <select
+            value={targetConcursoId}
+            onChange={(e) => setTargetConcursoId(e.target.value)}
+            className="sm:w-96 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
+          >
+            {concursosAbiertos.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.titulo} ({c.anio})
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Pestañas */}

@@ -6,7 +6,98 @@
  * 1. Exclusión / Desafectación (RES-2026-4798)
  * 2. Inclusión de nuevas vacantes (RES-2026-4409)
  * 3. Rectificación de regiones (RES-2026-4409)
+ * 
+ * Además define los metadatos y reglas operativas por tipo de concurso.
  */
+
+export const TIPOS_CONCURSO_FALLBACK = [
+  {
+    id: 'traslado_comun',
+    label: 'Concurso de Traslado Común',
+    shortLabel: 'Traslado Común',
+    permite_reservas: false,
+    tiene_cupo_porcentaje: true,
+    cupo_porcentaje: 50,
+    color: 'sky',
+    icono: 'arrow-right-left',
+    descripcion: 'Hasta el 50% de las vacantes totales. No admite reservas de 2° aspirante. Ley 647-E.',
+    activo: true
+  },
+  {
+    id: 'ingreso',
+    label: 'Concurso de Ingreso a la Docencia',
+    shortLabel: 'Ingreso a la Docencia',
+    permite_reservas: true,
+    tiene_cupo_porcentaje: false,
+    cupo_porcentaje: null,
+    color: 'purple',
+    icono: 'graduation-cap',
+    descripcion: 'Vacantes restantes después del traslado. Admite reservas de 2° aspirante sobre cargos adjudicados en esta etapa.',
+    activo: true
+  },
+  {
+    id: 'ascenso_jerarquia',
+    label: 'Concurso de Ascenso de Jerarquía',
+    shortLabel: 'Ascenso de Jerarquía',
+    permite_reservas: false,
+    tiene_cupo_porcentaje: false,
+    cupo_porcentaje: null,
+    color: 'amber',
+    icono: 'trending-up',
+    descripcion: 'Concurso para ascenso en la escala jerárquica docente.',
+    activo: true
+  },
+  {
+    id: 'traslado_directores',
+    label: 'Concurso de Traslado de Directores Titulares',
+    shortLabel: 'Traslado de Directores',
+    permite_reservas: false,
+    tiene_cupo_porcentaje: false,
+    cupo_porcentaje: null,
+    color: 'rose',
+    icono: 'briefcase',
+    descripcion: 'Traslado exclusivo para directores con carácter titular.',
+    activo: true
+  }
+];
+
+/**
+ * Normaliza un tipo_id legacy ('traslado' -> 'traslado_comun')
+ */
+export function normalizeTipoId(tipoId) {
+  if (tipoId === 'traslado') return 'traslado_comun';
+  return tipoId || 'traslado_comun';
+}
+
+/**
+ * Obtiene la definición completa de un tipo de concurso
+ */
+export function getTipoConcursoMeta(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK) {
+  const normalized = normalizeTipoId(tipoId);
+  const source = Array.isArray(tiposList) && tiposList.length > 0 ? tiposList : TIPOS_CONCURSO_FALLBACK;
+  return (
+    source.find((t) => t.id === normalized) ||
+    TIPOS_CONCURSO_FALLBACK.find((t) => t.id === normalized) ||
+    TIPOS_CONCURSO_FALLBACK[0]
+  );
+}
+
+/**
+ * Retorna las reglas operativas derivadas del tipo de concurso
+ */
+export function getReglasForTipo(tipoId, tiposList = TIPOS_CONCURSO_FALLBACK) {
+  const meta = getTipoConcursoMeta(tipoId, tiposList);
+  return {
+    tipoId: meta.id,
+    label: meta.label,
+    permiteReservas: Boolean(meta.permite_reservas),
+    tieneCupoPorcentaje: Boolean(meta.tiene_cupo_porcentaje),
+    cupoPorcentaje: meta.cupo_porcentaje ? Number(meta.cupo_porcentaje) : null,
+    color: meta.color || 'sky',
+    icono: meta.icono || 'arrow-right-left',
+    descripcion: meta.descripcion || ''
+  };
+}
 
 export const REGLAS_NORMATIVAS = {
   EXCLUSIONES_RES_4798: [
