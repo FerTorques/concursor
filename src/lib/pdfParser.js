@@ -1,7 +1,8 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { aplicarReglasNormativas } from './normativeRules';
+import { aplicarReglasNormativas } from './normativeRules.js';
+import { buildCargoObject, normalizeCat } from './cargoNormalizer.js';
 
-// Configurar Worker de PDF.js de forma resiliente
+// Configurar Worker de PDF.js de forma resiliente en navegador
 if (typeof window !== 'undefined') {
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || '4.0.379'}/pdf.worker.min.mjs`;
@@ -10,14 +11,166 @@ if (typeof window !== 'undefined') {
   }
 }
 
+const HEADER_MATCHERS = [
+  { key: 'orden', regex: /^(n[°º]|nro\.?|orden)$/i },
+  { key: 'bp', regex: /^b\.?p\.?(\s*n[°º])?$/i },
+  { key: 'nombre', regex: /^(nombre|establecimiento|biblioteca)$/i },
+  { key: 'mod', regex: /^mod\.?$/i },
+  { key: 'cat', regex: /^cat\.?$/i },
+  { key: 'zona', regex: /^zona$/i },
+  { key: 'jornada', regex: /^jornada$/i },
+  { key: 'localidad', regex: /^localidad$/i },
+  { key: 'origen', regex: /^origen(\s+de\s+la\s+vacante)?$/i }
+];
+
+function matchHeaderKey(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  for (const m of HEADER_MATCHERS) {
+    if (m.regex.test(clean)) return m.key;
+  }
+  return null;
+}
+
 /**
- * Parsea el texto extraído de las páginas del PDF de Planilla Anexa I
- * usando las coordenadas X/Y de cada celda de la tabla oficial:
- * N° (<65) | NOMBRE (65..152) | B.P. (152..180) | MOD. (180..240) |
- * CAT. (240..265) | ZONA (265..307) | JORNADA (307..350) |
- * LOCALIDAD (350..421) | ORIGEN DE LA VACANTE (>=421)
+ * Agrupa ítems de texto de PDF.js en líneas horizontales (tolerancia 3pt).
  */
-export async function parsearPdfPlanilla(fileOrBuffer) {
+function groupItemsByLine(items) {
+  const lineMap = new Map();
+  for (const it of items) {
+    const ry = Math.round(it.y / 3) * 3;
+    if (!lineMap.has(ry)) lineMap.set(ry, []);
+    lineMap.get(ry).push(it);
+  }
+  return lineMap;
+}
+
+/**
+ * Detecta la fila de encabezados de tabla y construye el esquema de columnas.
+ * Si no encuentra fila de encabezados, devuelve null.
+ */
+function detectHeaderColumns(lineMap) {
+  const sortedYs = Array.from(lineMap.keys()).sort((a, b) => b - a);
+
+  for (const ry of sortedYs) {
+    const items = [...lineMap.get(ry)].sort((a, b) => a.x - b.x);
+    const matched = [];
+    const seenKeys = new Set();
+
+    for (const it of items) {
+      const key = matchHeaderKey(it.text);
+      if (key && !seenKeys.has(key)) {
+        seenKeys.add(key);
+        matched.push({
+          key,
+          x: it.x,
+          width: it.width || it.text.length * 5,
+          centerX: it.x + (it.width || it.text.length * 5) / 2
+        });
+      }
+    }
+
+    if (matched.length >= 4 && seenKeys.has('orden')) {
+      return {
+        headerY: ry,
+        columns: matched.sort((a, b) => a.x - b.x)
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Refina los límites horizontales [minX, maxX] de cada columna detectando los
+ * canales verticales vacíos (gutters) entre columnas de datos reales.
+ * Si no encuentra un canal claro entre dos columnas, usa el punto medio de sus encabezados.
+ */
+function computeColumnBounds(columns, sampleItems, headerY) {
+  const n = columns.length;
+  const bounds = columns.map((col, idx) => ({
+    key: col.key,
+    headerX: col.x,
+    centerX: col.centerX,
+    minX: idx === 0 ? -Infinity : (columns[idx - 1].centerX + col.centerX) / 2,
+    maxX: idx === n - 1 ? Infinity : (col.centerX + columns[idx + 1].centerX) / 2
+  }));
+
+  const dataOnly = sampleItems.filter((it) => {
+    if (headerY !== null && it.y >= headerY - 2) return false;
+    if (REGION_REGEX.test(it.text) || CATEGORIA_SUBHEADER_REGEX.test(it.text) || BOILERPLATE_REGEX.test(it.text)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (dataOnly.length === 0) return bounds;
+
+  // Mapa de ocupación horizontal a resolución de 1pt
+  const maxPageX = Math.ceil(Math.max(...dataOnly.map((it) => it.x + (it.width || it.text.length * 4.5)), 900));
+  const occupied = new Uint8Array(maxPageX + 2);
+
+  for (const it of dataOnly) {
+    const start = Math.max(0, Math.floor(it.x));
+    const end = Math.min(maxPageX, Math.ceil(it.x + Math.max(2, it.width || it.text.length * 4.5) - 1));
+    for (let x = start; x <= end; x++) {
+      occupied[x] = 1;
+    }
+  }
+
+  // Extraer intervalos vacíos (gutters) de al menos 3pt de ancho
+  const gutters = [];
+  let gStart = null;
+  for (let x = 0; x <= maxPageX; x++) {
+    if (occupied[x] === 0) {
+      if (gStart === null) gStart = x;
+    } else if (gStart !== null) {
+      if (x - gStart >= 3) {
+        gutters.push({ start: gStart, end: x - 1, mid: (gStart + x - 1) / 2, width: x - gStart });
+      }
+      gStart = null;
+    }
+  }
+
+  // Para cada límite entre columna i e i+1, avanzar secuencialmente de izquierda a derecha
+  // asegurando que el gutter esté DESPUÉS del inicio real de datos de la columna i
+  let prevSplitX = 0;
+  for (let i = 0; i < n - 1; i++) {
+    // Primer píxel ocupado desde prevSplitX (inicio real de datos de la columna i)
+    let colDataStart = Math.floor(Math.max(prevSplitX, columns[i].x - 10));
+    while (colDataStart < maxPageX && occupied[colDataStart] === 0) {
+      colDataStart++;
+    }
+
+    const leftBound = colDataStart + 4;
+    const rightBound = columns[i + 1].centerX + 15;
+    const candidates = gutters.filter((g) => g.mid > leftBound && g.mid < rightBound);
+    if (candidates.length > 0) {
+      // Elegir el gutter más cercano al punto medio esperado o el más ancho si hay varios
+      const expectedMid = (colDataStart + columns[i + 1].centerX) / 2;
+      const best = candidates.reduce((a, b) =>
+        Math.abs(b.mid - expectedMid) < Math.abs(a.mid - expectedMid) ? b : a
+      );
+      bounds[i].maxX = best.mid;
+      bounds[i + 1].minX = best.mid;
+      prevSplitX = best.mid;
+    } else {
+      prevSplitX = bounds[i].maxX;
+    }
+  }
+
+  return bounds;
+}
+
+const REGION_REGEX = /^REGI[OÓ]N\s+/i;
+const CATEGORIA_SUBHEADER_REGEX = /^[123][ªºa]\s+CATEGOR[IÍ]A$/i;
+const BOILERPLATE_REGEX = /^(PLANILLA\s+ANEXA|CARGOS\s+VACANTES|PARA\s+CUBRIR\s+CARGOS|DE\s+BIBLIOTECAS|P[ÁA]GINA\s+\d+)/i;
+
+/**
+ * Parsea un PDF de Planilla Anexa I de forma dinámica (soporta orientación
+ * vertical/apaisada y cualquier orden de columnas definido en el encabezado).
+ */
+export async function parsearPdfPlanilla(fileOrBuffer, options = {}) {
+  const { aplicarReglas = false } = options;
+
   let arrayBuffer;
   if (fileOrBuffer instanceof ArrayBuffer) {
     arrayBuffer = fileOrBuffer;
@@ -29,55 +182,82 @@ export async function parsearPdfPlanilla(fileOrBuffer) {
 
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(arrayBuffer),
-    useSystemFonts: true,
+    useSystemFonts: true
   });
 
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
 
+  let schemaBounds = null;
   let currentRegion = 'REGION I - Misión Nueva Pompeya';
+  let currentCatSubheader = '';
+  let totalTextItems = 0;
   const rawRows = [];
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     const page = await pdfDoc.getPage(pageNum);
     const textContent = await page.getTextContent();
 
-    const lineMap = new Map();
     const allItems = [];
-
     for (const item of textContent.items) {
       if (!item.str || !item.str.trim()) continue;
-      const x = item.transform[4];
-      const y = item.transform[5];
-      const text = item.str.trim();
-      allItems.push({ text, x, y });
+      allItems.push({
+        text: item.str.trim(),
+        x: item.transform[4],
+        y: item.transform[5],
+        width: item.width || 0
+      });
+    }
+    totalTextItems += allItems.length;
 
-      const ry = Math.round(y / 3) * 3;
-      if (!lineMap.has(ry)) lineMap.set(ry, []);
-      lineMap.get(ry).push({ text, x, y });
+    const lineMap = groupItemsByLine(allItems);
+    const detected = detectHeaderColumns(lineMap);
+    let headerY = null;
+
+    if (detected) {
+      headerY = detected.headerY;
+      schemaBounds = computeColumnBounds(detected.columns, allItems, headerY);
     }
 
+    if (!schemaBounds) {
+      continue;
+    }
+
+    const ordenBound = schemaBounds.find((b) => b.key === 'orden') || schemaBounds[0];
     const anchors = [];
     const regions = [];
-    let headerY = null;
+    const subheaderYs = new Set();
 
     const sortedYs = Array.from(lineMap.keys()).sort((a, b) => b - a);
     for (const ry of sortedYs) {
-      const items = lineMap.get(ry).sort((a, b) => a.x - b.x);
-      const lineText = items.map((i) => i.text).join(' ');
+      if (headerY !== null && ry >= headerY - 2) continue;
 
-      if (/^\s*N[°º]\s+NOMBRE\s+B\.?P\.?/i.test(lineText)) {
-        headerY = ry;
+      const items = [...lineMap.get(ry)].sort((a, b) => a.x - b.x);
+      const lineText = items.map((i) => i.text).join(' ').replace(/\s+/g, ' ').trim();
+
+      if (BOILERPLATE_REGEX.test(lineText)) {
+        subheaderYs.add(ry);
         continue;
       }
 
-      if (/^REGI[OÓ]N\s+/i.test(lineText) && items[0].x > 100 && items[0].x < 320) {
-        regions.push({ y: items[0].y, text: lineText.trim() });
+      if (REGION_REGEX.test(lineText) && !/^\d{1,4}$/.test(items[0].text)) {
+        regions.push({ y: items[0].y, ry, text: lineText });
+        continue;
+      }
+
+      if (CATEGORIA_SUBHEADER_REGEX.test(lineText)) {
+        subheaderYs.add(ry);
+        regions.push({ y: items[0].y, ry, text: null, catSub: normalizeCat(lineText[0]) });
         continue;
       }
 
       const first = items[0];
-      if (first && first.x < 65 && /^\d{1,3}$/.test(first.text)) {
+      if (
+        first &&
+        first.x >= ordenBound.minX &&
+        first.x < ordenBound.maxX &&
+        /^\d{1,4}$/.test(first.text)
+      ) {
         anchors.push({
           orden: parseInt(first.text, 10),
           y: first.y
@@ -90,7 +270,9 @@ export async function parsearPdfPlanilla(fileOrBuffer) {
 
     const dataItems = allItems.filter((it) => {
       if (headerY !== null && it.y >= headerY - 2) return false;
-      if (regions.some((r) => Math.abs(it.y - r.y) < 3 && it.x > 100 && it.x < 350)) return false;
+      const ry = Math.round(it.y / 3) * 3;
+      if (subheaderYs.has(ry)) return false;
+      if (regions.some((r) => Math.abs(it.y - r.y) < 3)) return false;
       if (/^Página\s+\d+/i.test(it.text)) return false;
       return true;
     });
@@ -99,9 +281,11 @@ export async function parsearPdfPlanilla(fileOrBuffer) {
       const anchor = anchors[i];
 
       let reg = currentRegion;
+      let catSub = currentCatSubheader;
       for (const r of regions) {
         if (r.y > anchor.y) {
-          reg = r.text;
+          if (r.text) reg = r.text;
+          if (r.catSub) catSub = r.catSub;
         }
       }
 
@@ -135,54 +319,74 @@ export async function parsearPdfPlanilla(fileOrBuffer) {
       };
 
       for (const it of rowItems) {
-        if (it.x < 65) continue;
-        else if (it.x < 152) cols.nombre.push(it.text);
-        else if (it.x < 180) cols.bp.push(it.text);
-        else if (it.x < 240) cols.mod.push(it.text);
-        else if (it.x < 265) cols.cat.push(it.text);
-        else if (it.x < 307) cols.zona.push(it.text);
-        else if (it.x < 350) cols.jornada.push(it.text);
-        else if (it.x < 421) cols.localidad.push(it.text);
-        else cols.origen.push(it.text);
+        const target = schemaBounds.find((b) => it.x >= b.minX && it.x < b.maxX);
+        if (!target || target.key === 'orden') continue;
+        if (cols[target.key]) {
+          cols[target.key].push(it.text);
+        }
       }
 
       const clean = (arr) => arr.join(' ').replace(/\s+/g, ' ').trim();
-      const jornada = clean(cols.jornada).replace(/^Complet\s+a$/i, 'Completa') || 'Simple';
 
-      rawRows.push({
-        id: `cargo-pdf-${anchor.orden}`,
-        orden: anchor.orden,
-        region: reg,
-        nombre: clean(cols.nombre),
-        bp: clean(cols.bp),
-        cat: clean(cols.cat) || '1ª',
-        mod: clean(cols.mod) || 'Pública',
-        zona: clean(cols.zona) || 'ZU 1',
-        jornada,
-        localidad: clean(cols.localidad),
-        origen: clean(cols.origen) || 'CONCURSO GENERAL - MECCYT',
-        estado: 'disponible',
-        titular_nombre: '',
-        titular_dni: '',
-        reserva_nombre: '',
-        reserva_dni: '',
-        etiqueta_normativa: '',
-        observaciones: ''
-      });
+      rawRows.push(
+        buildCargoObject(
+          {
+            orden: anchor.orden,
+            region: reg,
+            nombre: clean(cols.nombre),
+            bp: clean(cols.bp),
+            cat: clean(cols.cat) || catSub || '1ª',
+            mod: clean(cols.mod),
+            zona: clean(cols.zona),
+            jornada: clean(cols.jornada),
+            localidad: clean(cols.localidad),
+            origen: clean(cols.origen)
+          },
+          anchor.orden,
+          'cargo-pdf'
+        )
+      );
     }
 
-    if (regions.length > 0) {
-      currentRegion = regions[regions.length - 1].text;
+    for (const r of regions) {
+      if (r.text) currentRegion = r.text;
+      if (r.catSub) currentCatSubheader = r.catSub;
     }
   }
 
-  // Aplicar motor de reglas normativas automáticas
-  const resultado = aplicarReglasNormativas(rawRows);
+  if (totalTextItems < 10) {
+    throw new Error(
+      'El PDF no contiene texto seleccionable (posiblemente es un documento escaneado como imagen). Usá la importación por CSV como alternativa.'
+    );
+  }
+
+  if (rawRows.length === 0) {
+    throw new Error(
+      'No se pudieron detectar filas de vacantes en el PDF. Verificá que la planilla tenga encabezados (ORDEN/N°, NOMBRE, B.P., etc.) o usá la carga por CSV.'
+    );
+  }
+
+  if (aplicarReglas) {
+    const resultado = aplicarReglasNormativas(rawRows);
+    return {
+      rawRows,
+      cargos: resultado.cargos,
+      reporte: resultado.reporte,
+      numPages,
+      columnasDetectadas: schemaBounds ? schemaBounds.map((b) => b.key) : []
+    };
+  }
 
   return {
     rawRows,
-    cargos: resultado.cargos,
-    reporte: resultado.reporte,
-    numPages
+    cargos: rawRows,
+    reporte: {
+      exclusiones: 0,
+      inclusiones: 0,
+      rectificaciones: 0,
+      logs: [`Lectura directa del PDF completada: ${rawRows.length} cargos extraídos en ${numPages} páginas (sin reglas normativas adicionales).`]
+    },
+    numPages,
+    columnasDetectadas: schemaBounds ? schemaBounds.map((b) => b.key) : []
   };
 }
