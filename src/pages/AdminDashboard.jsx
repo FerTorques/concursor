@@ -31,6 +31,7 @@ import {
   Layers,
   Plus,
   Lock,
+  Unlock,
   Users,
   Shield,
   MessageSquare,
@@ -73,6 +74,8 @@ export function AdminDashboard({ onNavigate }) {
     isAdminOrSuper,
     canOperateConcurso,
     cerrarConcurso,
+    reabrirConcurso,
+    deleteConcurso,
     aspirantes,
     wallMessages,
     postWallMessage,
@@ -103,6 +106,10 @@ export function AdminDashboard({ onNavigate }) {
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [undoNotice, setUndoNotice] = useState(null);
   const [closingInProgress, setClosingInProgress] = useState(false);
+  const [reopeningInProgress, setReopeningInProgress] = useState(false);
+  const [showDeleteConcursoModal, setShowDeleteConcursoModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingInProgress, setDeletingInProgress] = useState(false);
   const [wallInput, setWallInput] = useState('');
   const searchInputRef = useRef(null);
 
@@ -256,6 +263,44 @@ export function AdminDashboard({ onNavigate }) {
       showNotice(`Error al cerrar concurso: ${err?.message || 'desconocido'}`);
     } finally {
       setClosingInProgress(false);
+    }
+  };
+
+  const handleReabrirConcurso = async () => {
+    if (!activeConcursoObj || !isClosed || !isAdminOrSuper) return;
+    const ok = window.confirm(
+      `¿Confirmás REABRIR el concurso "${activeConcursoObj.titulo}"?\n\n` +
+        `Volverá al estado ACTIVO para permitir modificaciones por normativa posterior al cierre.`
+    );
+    if (!ok) return;
+
+    setReopeningInProgress(true);
+    try {
+      await reabrirConcurso(activeConcursoObj.id);
+      showNotice(`Concurso "${activeConcursoObj.titulo}" reabierto. Ya podés realizar modificaciones.`, 'success');
+    } catch (err) {
+      showNotice(`Error al reabrir concurso: ${err?.message || 'desconocido'}`);
+    } finally {
+      setReopeningInProgress(false);
+    }
+  };
+
+  const handleConfirmDeleteConcurso = async (e) => {
+    e?.preventDefault();
+    if (!activeConcursoObj || !isSuperAdmin) return;
+    if (deleteConfirmText.trim().toUpperCase() !== 'ELIMINAR') return;
+
+    setDeletingInProgress(true);
+    const deletedTitle = activeConcursoObj.titulo;
+    try {
+      await deleteConcurso(activeConcursoObj.id);
+      setShowDeleteConcursoModal(false);
+      setDeleteConfirmText('');
+      showNotice(`Concurso "${deletedTitle}" y todos sus datos eliminados permanentemente.`, 'success');
+    } catch (err) {
+      showNotice(`Error al eliminar concurso: ${err?.message || 'desconocido'}`);
+    } finally {
+      setDeletingInProgress(false);
     }
   };
 
@@ -424,6 +469,32 @@ export function AdminDashboard({ onNavigate }) {
               </button>
             )}
 
+            {isAdminOrSuper && activeConcursoObj && isClosed && (
+              <button
+                onClick={handleReabrirConcurso}
+                disabled={reopeningInProgress}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border border-emerald-700/60 transition-colors"
+                title="Reabrir concurso cerrado para aplicar modificaciones normativas"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>{reopeningInProgress ? 'Reabriendo...' : 'Reabrir Concurso'}</span>
+              </button>
+            )}
+
+            {isSuperAdmin && activeConcursoObj && (
+              <button
+                onClick={() => {
+                  setDeleteConfirmText('');
+                  setShowDeleteConcursoModal(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/40 hover:bg-rose-900/80 text-rose-300 border border-rose-800/60 transition-colors"
+                title="Eliminar concurso y todos sus datos (solo Superadmin)"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span className="hidden sm:inline">Eliminar</span>
+              </button>
+            )}
+
             <button
               onClick={() => setShowHistoryModal(true)}
               className="p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
@@ -554,11 +625,23 @@ export function AdminDashboard({ onNavigate }) {
 
           {/* Avisos de estado cerrado / sin permisos */}
           {isClosed && (
-            <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center gap-2.5 text-xs text-slate-200">
-              <Lock className="w-5 h-5 text-amber-400 flex-shrink-0" />
-              <span>
-                <strong>Concurso cerrado:</strong> Los datos y adjudicaciones están preservados en modo solo lectura. No se permiten cambios.
-              </span>
+            <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-600 flex flex-wrap items-center justify-between gap-2.5 text-xs text-slate-200">
+              <div className="flex items-center gap-2.5">
+                <Lock className="w-5 h-5 text-amber-400 flex-shrink-0" />
+                <span>
+                  <strong>Concurso cerrado:</strong> Los datos y adjudicaciones están preservados en modo solo lectura.
+                </span>
+              </div>
+              {isAdminOrSuper && (
+                <button
+                  onClick={handleReabrirConcurso}
+                  disabled={reopeningInProgress}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  {reopeningInProgress ? 'Reabriendo...' : 'Reabrir Concurso'}
+                </button>
+              )}
             </div>
           )}
 
@@ -974,6 +1057,60 @@ export function AdminDashboard({ onNavigate }) {
                 ))
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modal confirmación eliminación concurso ── solo Superadmin */}
+      {showDeleteConcursoModal && isSuperAdmin && activeConcursoObj && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+          <div className="w-full max-w-md bg-slate-900 border border-rose-700 rounded-2xl shadow-2xl p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-950/60 text-rose-400 border border-rose-700/50">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-black text-white">Eliminar Concurso Permanentemente</h2>
+                <p className="text-xs text-slate-400">Esta acción no se puede deshacer</p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-800/50 text-xs text-rose-200 space-y-1">
+              <p className="font-bold text-rose-300">{activeConcursoObj.titulo}</p>
+              <p>Se eliminarán permanentemente: todos los cargos, aspirantes, historial de cambios y datos del concurso.</p>
+            </div>
+
+            <form onSubmit={handleConfirmDeleteConcurso} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  Escribí <strong className="text-rose-300">ELIMINAR</strong> para confirmar:
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="ELIMINAR"
+                  autoFocus
+                  className="w-full bg-slate-950 border border-rose-700/60 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-rose-400 font-mono uppercase"
+                />
+              </div>
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setShowDeleteConcursoModal(false); setDeleteConfirmText(''); }}
+                  className="flex-1 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteConfirmText.trim().toUpperCase() !== 'ELIMINAR' || deletingInProgress}
+                  className="flex-1 px-4 py-2.5 rounded-xl text-xs font-black bg-rose-700 hover:bg-rose-600 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
+                >
+                  {deletingInProgress ? 'Eliminando...' : 'Confirmar Eliminación'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

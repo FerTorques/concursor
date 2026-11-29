@@ -1294,6 +1294,130 @@ export function CargosProvider({ children }) {
     [usingSupabase, sessionUser, getCargosByConcurso]
   );
 
+  // Reabrir concurso cerrado (ej. por normativa modificatoria posterior al cierre)
+  const reabrirConcurso = useCallback(
+    async (concursoId) => {
+      if (!concursoId) return false;
+      if (usingSupabase && supabase) {
+        const { data: refreshed, error: updErr } = await supabase
+          .from('concursos')
+          .update({ estado: 'activo', cerrado_at: null, cerrado_by: null })
+          .eq('id', concursoId)
+          .select()
+          .single();
+        if (updErr) throw updErr;
+
+        if (refreshed) {
+          setConcursos((prev) => prev.map((c) => (c.id === concursoId ? refreshed : c)));
+        }
+        return true;
+      } else {
+        const updated = concursosRef.current.map((c) =>
+          c.id === concursoId
+            ? {
+                ...c,
+                estado: 'activo',
+                cerrado_at: null,
+                cerrado_by: null
+              }
+            : c
+        );
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        return true;
+      }
+    },
+    [usingSupabase]
+  );
+
+  // Eliminar concurso y TODOS sus datos asociados (solo Superadmin)
+  const deleteConcurso = useCallback(
+    async (concursoId) => {
+      if (!concursoId) return false;
+      if (!isSuperAdmin) {
+        throw new Error('Solo un Superadmin puede eliminar un concurso y sus datos.');
+      }
+
+      if (usingSupabase && supabase) {
+        // 1. Limpiar historial del concurso (best-effort)
+        await supabase.from('historial_cambios').delete().eq('concurso_id', concursoId);
+        // 2. Eliminar cargos del concurso
+        const { error: cargosErr } = await supabase
+          .from(SUPABASE_TABLE)
+          .delete()
+          .eq('concurso_id', concursoId);
+        if (cargosErr) throw cargosErr;
+        // 3. Eliminar aspirantes del concurso
+        await supabase.from('aspirantes').delete().eq('concurso_id', concursoId);
+        // 4. Eliminar el concurso
+        const { error: concErr } = await supabase
+          .from('concursos')
+          .delete()
+          .eq('id', concursoId);
+        if (concErr) throw concErr;
+      }
+
+      const remainingConcursos = concursosRef.current.filter((c) => c.id !== concursoId);
+      setConcursos(remainingConcursos);
+
+      setAllCargos((prev) => {
+        const nextCargos = prev.filter((c) => c.concurso_id !== concursoId);
+        if (!usingSupabase) {
+          persistirLocalCargos(nextCargos);
+        }
+        return nextCargos;
+      });
+
+      setAspirantesAll((prev) => {
+        const nextAsp = prev.filter((a) => a.concurso_id !== concursoId);
+        if (!usingSupabase) {
+          localStorage.setItem(ASPIRANTES_LOCAL_KEY, JSON.stringify(nextAsp));
+          if (broadcastRef.current) {
+            broadcastRef.current.postMessage({
+              type: 'ASPIRANTES_UPDATE',
+              payload: { aspirantes: nextAsp }
+            });
+          }
+        }
+        return nextAsp;
+      });
+
+      setUndoStack((prev) => {
+        const nextUndo = prev.filter((u) => u.concursoId !== concursoId);
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(nextUndo));
+        } catch {
+          // Ignorar
+        }
+        return nextUndo;
+      });
+
+      if (!usingSupabase) {
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(remainingConcursos));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: remainingConcursos }
+          });
+        }
+      }
+
+      if (resolvedActiveConcursoId === concursoId) {
+        const nextActive = remainingConcursos[0]?.id || '';
+        await setActiveConcursoId(nextActive);
+      }
+
+      return true;
+    },
+    [usingSupabase, isSuperAdmin, resolvedActiveConcursoId, setActiveConcursoId]
+  );
+
   // Importar aspirantes (CSV/TXT) para un concurso y etapa opcional
   const importAspirantes = useCallback(
     async (concursoId, lista, etapa = null) => {
@@ -1615,6 +1739,8 @@ export function CargosProvider({ children }) {
     // Acciones
     createConcurso,
     cerrarConcurso,
+    reabrirConcurso,
+    deleteConcurso,
     createOperador,
     updateOperador,
     aspirantes,
