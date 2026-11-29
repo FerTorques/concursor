@@ -102,15 +102,18 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
   }, []);
 
   useEffect(() => {
+    const isAdjudicacion =
+      lastUpdateNotice?.estado === 'asignada' || lastUpdateNotice?.estado === 'reservada';
+
     if (
       lastUpdateNotice &&
+      isAdjudicacion &&
       !isClosed &&
       (!lastUpdateNotice.concurso_id || lastUpdateNotice.concurso_id === targetConcurso?.id)
     ) {
       if (soundEnabled) {
         if (lastUpdateNotice.estado === 'reservada') playChime('reserve');
-        else if (lastUpdateNotice.estado === 'asignada') playChime('assign');
-        else playChime('success');
+        else playChime('assign');
       }
       setShowLiveBanner(true);
       const timer = setTimeout(() => setShowLiveBanner(false), 5000);
@@ -166,29 +169,62 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
         onNavigate={onNavigate}
       />
 
-      {showLiveBanner && lastUpdateNotice && !isClosed && (
-        <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:top-20 sm:right-4 sm:bottom-auto z-50 bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 p-3.5 sm:p-4 rounded-2xl shadow-2xl border-2 border-yellow-200 animate-slideIn flex items-center gap-3 sm:max-w-md">
-          <div className="p-2 rounded-xl bg-slate-950 text-amber-400">
-            <Radio className="w-5 h-5 animate-pulse" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-900">
-                ¡Pizarra Actualizada en Vivo!
-              </span>
-              <button onClick={() => setShowLiveBanner(false)} className="text-slate-900 hover:text-slate-700">
-                <X className="w-4 h-4" />
-              </button>
+      {showLiveBanner &&
+        lastUpdateNotice &&
+        (lastUpdateNotice.estado === 'asignada' || lastUpdateNotice.estado === 'reservada') &&
+        !isClosed && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 pointer-events-none">
+            <div className="pointer-events-auto w-full max-w-xl bg-gradient-to-br from-amber-400 via-yellow-400 to-amber-500 text-slate-950 p-6 sm:p-8 rounded-3xl shadow-[0_25px_70px_-15px_rgba(251,191,36,0.65)] border-4 border-yellow-100 animate-fadeIn">
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-slate-950 text-amber-400 shadow-lg">
+                    <Radio className="w-7 h-7 animate-pulse" />
+                  </div>
+                  <div>
+                    <span className="text-xs sm:text-sm font-black uppercase tracking-widest text-slate-900/90 block">
+                      ¡Pizarra Actualizada en Vivo!
+                    </span>
+                    <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-slate-950 text-amber-300 text-xs font-extrabold uppercase tracking-wider">
+                      {lastUpdateNotice.estado === 'reservada' ? 'Reserva Registrada' : 'Cargo Adjudicado'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowLiveBanner(false)}
+                  className="p-1.5 rounded-xl bg-slate-950/10 hover:bg-slate-950/20 text-slate-950 transition-colors"
+                  aria-label="Cerrar notificación"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="bg-slate-950/10 rounded-2xl p-4 sm:p-5 border border-slate-950/15 space-y-2">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="px-3 py-1 rounded-xl bg-slate-950 text-white font-mono font-black text-lg sm:text-2xl">
+                    Orden N° {lastUpdateNotice.orden}
+                  </span>
+                </div>
+                <p className="text-lg sm:text-2xl font-black text-slate-950 leading-snug">
+                  {lastUpdateNotice.nombre}
+                </p>
+                {(lastUpdateNotice.titular_nombre || lastUpdateNotice.reserva_nombre) && (
+                  <div className="pt-2 border-t border-slate-950/15 space-y-1 text-sm sm:text-base font-bold text-slate-900">
+                    {lastUpdateNotice.titular_nombre && (
+                      <p>
+                        Titular: <span className="font-black">{lastUpdateNotice.titular_nombre}</span>
+                      </p>
+                    )}
+                    {lastUpdateNotice.reserva_nombre && (
+                      <p>
+                        Reserva: <span className="font-black">{lastUpdateNotice.reserva_nombre}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-            <p className="text-sm font-bold truncate">
-              Orden N° {lastUpdateNotice.orden}: {lastUpdateNotice.nombre}
-            </p>
-            <p className="text-xs font-semibold uppercase">
-              Estado: <span className="font-mono">{lastUpdateNotice.estado.replace('_', ' ')}</span>
-            </p>
           </div>
-        </div>
-      )}
+        )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6">
         {/* Cabecera del Concurso */}

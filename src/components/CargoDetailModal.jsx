@@ -33,6 +33,7 @@ export function CargoDetailModal({
   const [reservaNombre, setReservaNombre] = useState('');
   const [reservaDni, setReservaDni] = useState('');
   const [observaciones, setObservaciones] = useState('');
+  const [silentCorrection, setSilentCorrection] = useState(false);
 
   // Sincronizar estado local al abrir o cambiar de cargo
   useEffect(() => {
@@ -46,6 +47,7 @@ export function CargoDetailModal({
       setReservaNombre(cargo.reserva_nombre || '');
       setReservaDni(cargo.reserva_dni || '');
       setObservaciones(cargo.observaciones || '');
+      setSilentCorrection(cargo.estado === 'asignada' || cargo.estado === 'reservada');
     }
   }, [cargo, activeEtapa]);
 
@@ -98,7 +100,8 @@ export function CargoDetailModal({
           observaciones: observaciones.trim()
         },
         {
-          swapOrdenWithConflict: Boolean(conflictingCargo && swapOrden)
+          swapOrdenWithConflict: Boolean(conflictingCargo && swapOrden),
+          silent: silentCorrection || finalEstado === 'disponible' || finalEstado === 'no_habilitada'
         }
       );
     }
@@ -551,6 +554,21 @@ export function CargoDetailModal({
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={silentCorrection}
+                  onChange={(e) => setSilentCorrection(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-600 bg-slate-900 text-amber-500 focus:ring-amber-500"
+                />
+                <span className="text-xs text-slate-300 leading-relaxed">
+                  <strong className="text-white block">Corrección de datos o liberación por error</strong>
+                  <span className="text-slate-400">
+                    Si está marcado, se guardarán los cambios sin mostrar la notificación push gigante en la pizarra pública.
+                  </span>
+                </span>
+              </label>
 
               <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-800">
                 <button

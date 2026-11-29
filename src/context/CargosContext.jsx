@@ -519,14 +519,26 @@ export function CargosProvider({ children }) {
       });
 
       if (newRecord?.id) {
+        const prevCargo = allCargosRef.current.find((c) => c.id === newRecord.id);
+        const isAdjudicacionNueva =
+          (newRecord.estado === 'asignada' || newRecord.estado === 'reservada') &&
+          (!prevCargo ||
+            prevCargo.estado === 'disponible' ||
+            prevCargo.estado === 'no_habilitada' ||
+            (prevCargo.estado === 'asignada' && newRecord.estado === 'reservada'));
+
         setLastUpdatedId(newRecord.id);
-        setLastUpdateNotice({
-          orden: newRecord.orden,
-          nombre: newRecord.nombre,
-          estado: newRecord.estado,
-          concurso_id: newRecord.concurso_id,
-          timestamp: Date.now()
-        });
+        if (isAdjudicacionNueva) {
+          setLastUpdateNotice({
+            orden: newRecord.orden,
+            nombre: newRecord.nombre,
+            estado: newRecord.estado,
+            titular_nombre: newRecord.titular_nombre || '',
+            reserva_nombre: newRecord.reserva_nombre || '',
+            concurso_id: newRecord.concurso_id,
+            timestamp: Date.now()
+          });
+        }
       }
     }
 
@@ -882,6 +894,23 @@ export function CargosProvider({ children }) {
         // Ignorar
       }
 
+      const { silent = false } = options;
+      const shouldNotify =
+        !silent &&
+        (mergedCargo.estado === 'asignada' || mergedCargo.estado === 'reservada');
+
+      const noticePayload = shouldNotify
+        ? {
+            orden: targetOrden,
+            nombre: mergedCargo.nombre,
+            estado: mergedCargo.estado,
+            titular_nombre: mergedCargo.titular_nombre || '',
+            reserva_nombre: mergedCargo.reserva_nombre || '',
+            concurso_id: targetConcursoId,
+            timestamp: Date.now()
+          }
+        : null;
+
       setAllCargos((prev) => {
         const updated = sortByOrden(
           prev.map((c) => {
@@ -891,24 +920,15 @@ export function CargosProvider({ children }) {
           })
         );
         if (!usingSupabase) {
-          persistirLocalCargos(updated, cargoId, {
-            orden: targetOrden,
-            nombre: mergedCargo.nombre,
-            estado: mergedCargo.estado,
-            timestamp: Date.now()
-          });
+          persistirLocalCargos(updated, cargoId, noticePayload);
         }
         return updated;
       });
 
       setLastUpdatedId(cargoId);
-      setLastUpdateNotice({
-        orden: targetOrden,
-        nombre: mergedCargo.nombre,
-        estado: mergedCargo.estado,
-        concurso_id: targetConcursoId,
-        timestamp: Date.now()
-      });
+      if (noticePayload) {
+        setLastUpdateNotice(noticePayload);
+      }
 
       if (usingSupabase && supabase) {
         try {
