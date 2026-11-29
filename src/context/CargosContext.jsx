@@ -693,20 +693,16 @@ export function CargosProvider({ children }) {
     }
   }, [usingSupabase]);
 
-  // Helper para obtener cargos de un concurso dado
+  // Helper para obtener cargos de un concurso dado.
+  // NOTA: El fallback "cargos sin concurso_id van al primer concurso" fue eliminado
+  // porque mezclaba datos demo con cargos reales de otros concursos.
+  // Si un concurso no tiene cargos importados aún, devuelve [] limpio.
   const getCargosByConcurso = useCallback(
     (concursoId) => {
       if (!concursoId) return allCargos;
-      const direct = allCargos.filter((c) => c.concurso_id === concursoId);
-      if (direct.length > 0) return direct;
-      // Fallback para cargos sin concurso_id asignado aún
-      const firstId = concursos[0]?.id;
-      if (concursoId === firstId) {
-        return allCargos.filter((c) => !c.concurso_id);
-      }
-      return [];
+      return allCargos.filter((c) => c.concurso_id === concursoId);
     },
-    [allCargos, concursos]
+    [allCargos]
   );
 
   // Cargos del concurso activo actual
@@ -1076,9 +1072,11 @@ export function CargosProvider({ children }) {
     return lastAction;
   }, [undoStack, usingSupabase, sessionUser]);
 
-  // Guardar lote de cargos para un concurso específico
+  // Guardar lote de cargos para un concurso específico.
+  // mode 'replace' (default): reemplaza TODOS los cargos existentes del concurso destino.
+  // mode 'merge': acumula sobre los existentes (útil para agregar cargos sueltos).
   const batchSaveCargos = useCallback(
-    async (newCargosList, targetConcursoId = null) => {
+    async (newCargosList, targetConcursoId = null, { mode = 'replace' } = {}) => {
       const concursoDestId = targetConcursoId || resolvedActiveConcursoId;
       const concursoObj = concursosRef.current.find((c) => c.id === concursoDestId);
       if (concursoObj?.estado === 'cerrado') {
@@ -1097,6 +1095,18 @@ export function CargosProvider({ children }) {
 
       if (usingSupabase && supabase) {
         try {
+          if (mode === 'replace') {
+            // Eliminar cargos previos del concurso en Supabase antes de insertar
+            const { error: delErr } = await supabase
+              .from(SUPABASE_TABLE)
+              .delete()
+              .eq('concurso_id', concursoDestId);
+            if (delErr) {
+              console.warn('No se pudo limpiar cargos previos en Supabase:', delErr);
+            } else {
+              setAllCargos((prev) => prev.filter((c) => c.concurso_id !== concursoDestId));
+            }
+          }
           const dbRows = withConcurso.map((c) => toSupabasePayload(c));
           const { data: savedRows, error: sbErr } = await supabase
             .from(SUPABASE_TABLE)
@@ -1123,6 +1133,8 @@ export function CargosProvider({ children }) {
         }
       } else {
         setAllCargos((prev) => {
+          // En modo 'replace' eliminamos todos los cargos previos del concurso destino
+          // (incluye los que tengan concurso_id null que hayan sido heredados por ese id)
           const others = prev.filter((c) => c.concurso_id !== concursoDestId);
           const merged = sortByOrden([...others, ...withConcurso]);
           persistirLocalCargos(merged);

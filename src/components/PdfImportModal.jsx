@@ -207,7 +207,7 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
 
   const handleConfirmAndSave = () => {
     if (previewRows.length === 0) return;
-    onSaveBatch(previewRows, targetConcursoId || activeConcursoId);
+    onSaveBatch(previewRows, targetConcursoId || activeConcursoId, { mode: 'replace' });
     onClose();
   };
 

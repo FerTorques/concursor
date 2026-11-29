@@ -916,7 +916,7 @@ export function AdminDashboard({ onNavigate }) {
       <PdfImportModal
         isOpen={isPdfModalOpen}
         onClose={() => setIsPdfModalOpen(false)}
-        onSaveBatch={(batch, targetConcursoId) => batchSaveCargos(batch, targetConcursoId)}
+        onSaveBatch={(batch, targetConcursoId, opts) => batchSaveCargos(batch, targetConcursoId, opts)}
       />
 
       <NuevoConcursoModal
