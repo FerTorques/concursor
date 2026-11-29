@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useCargos } from '../context/CargosContext';
 import { getEtapaMeta } from '../lib/normativeRules';
+import { AspiranteAutocomplete } from './AspiranteAutocomplete';
 import { 
   X, 
   MapPin, 
@@ -22,7 +23,7 @@ export function CargoDetailModal({
   isAdmin = false,
   onSave
 }) {
-  const { activeEtapa, etapasActivas, cargos } = useCargos();
+  const { activeEtapa, etapasActivas, cargos, activeConcursoId, getAspirantesByConcurso } = useCargos();
   const [ordenInput, setOrdenInput] = useState('');
   const [swapOrden, setSwapOrden] = useState(true);
   const [estado, setEstado] = useState('disponible');
@@ -47,6 +48,13 @@ export function CargoDetailModal({
       setObservaciones(cargo.observaciones || '');
     }
   }, [cargo, activeEtapa]);
+
+  const targetConcursoId = cargo?.concurso_id || activeConcursoId;
+  const targetEtapa = concursoAsignacion || activeEtapa;
+  const aspirantesDelConcurso = useMemo(
+    () => getAspirantesByConcurso(targetConcursoId, targetEtapa),
+    [getAspirantesByConcurso, targetConcursoId, targetEtapa]
+  );
 
   if (!isOpen || !cargo) return null;
 
@@ -421,19 +429,32 @@ export function CargoDetailModal({
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-slate-400 block mb-1">Nombre y Apellido</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Gómez, María Laura"
+                    <label className="text-xs text-slate-400 block mb-1">
+                      Nombre y Apellido
+                      {aspirantesDelConcurso.length > 0 && (
+                        <span className="ml-1.5 text-[10px] text-purple-300 font-semibold">
+                          ({aspirantesDelConcurso.length} en padrón)
+                        </span>
+                      )}
+                    </label>
+                    <AspiranteAutocomplete
                       value={titularNombre}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      aspirantes={aspirantesDelConcurso}
+                      placeholder="Ej. Gómez, María Laura"
+                      accentColor="amber"
+                      onChange={(val) => {
                         setTitularNombre(val);
                         if (val.trim() !== '' && estado === 'disponible') {
                           setEstado('asignada');
                         }
                       }}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                      onSelectAspirante={(asp) => {
+                        setTitularNombre(asp.apellido_nombres || '');
+                        setTitularDni(asp.dni || '');
+                        if (estado === 'disponible') {
+                          setEstado('asignada');
+                        }
+                      }}
                     />
                   </div>
                   <div>
@@ -471,19 +492,32 @@ export function CargoDetailModal({
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs text-slate-400 block mb-1">Nombre y Apellido</label>
-                      <input
-                        type="text"
-                        placeholder="Ej. Benítez, Clara Inés"
+                      <label className="text-xs text-slate-400 block mb-1">
+                        Nombre y Apellido
+                        {aspirantesDelConcurso.length > 0 && (
+                          <span className="ml-1.5 text-[10px] text-purple-300 font-semibold">
+                            ({aspirantesDelConcurso.length} en padrón)
+                          </span>
+                        )}
+                      </label>
+                      <AspiranteAutocomplete
                         value={reservaNombre}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                        aspirantes={aspirantesDelConcurso}
+                        placeholder="Ej. Benítez, Clara Inés"
+                        accentColor="rose"
+                        onChange={(val) => {
                           setReservaNombre(val);
                           if (val.trim() !== '' && (estado === 'disponible' || estado === 'asignada')) {
                             setEstado('reservada');
                           }
                         }}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"
+                        onSelectAspirante={(asp) => {
+                          setReservaNombre(asp.apellido_nombres || '');
+                          setReservaDni(asp.dni || '');
+                          if (estado === 'disponible' || estado === 'asignada') {
+                            setEstado('reservada');
+                          }
+                        }}
                       />
                     </div>
                     <div>

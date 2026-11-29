@@ -711,15 +711,24 @@ export function CargosProvider({ children }) {
     [getCargosByConcurso, resolvedActiveConcursoId]
   );
 
+  // Helper estricto: aspirantes de un concurso específico (y etapa si corresponde)
+  const getAspirantesByConcurso = useCallback(
+    (concursoId, etapa = null) => {
+      if (!concursoId) return [];
+      return aspirantesAll.filter(
+        (a) =>
+          a.concurso_id === concursoId &&
+          (!a.etapa || !etapa || a.etapa === etapa)
+      );
+    },
+    [aspirantesAll]
+  );
+
   // Aspirantes del concurso activo actual (filtrados por etapa si tienen etapa asignada)
-  const aspirantes = useMemo(() => {
-    if (!resolvedActiveConcursoId) return [];
-    return aspirantesAll.filter(
-      (a) =>
-        a.concurso_id === resolvedActiveConcursoId &&
-        (!a.etapa || a.etapa === activeEtapa)
-    );
-  }, [aspirantesAll, resolvedActiveConcursoId, activeEtapa]);
+  const aspirantes = useMemo(
+    () => getAspirantesByConcurso(resolvedActiveConcursoId, activeEtapa),
+    [getAspirantesByConcurso, resolvedActiveConcursoId, activeEtapa]
+  );
 
   const getStatsForConcurso = useCallback(
     (concursoId, tipoId) => {
@@ -1590,6 +1599,7 @@ export function CargosProvider({ children }) {
     updateOperador,
     aspirantes,
     aspirantesAll,
+    getAspirantesByConcurso,
     importAspirantes,
     clearAspirantes,
     wallMessages,

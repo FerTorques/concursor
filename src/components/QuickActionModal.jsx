@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useCargos } from '../context/CargosContext';
 import { getEtapaMeta } from '../lib/normativeRules';
+import { AspiranteAutocomplete } from './AspiranteAutocomplete';
 import { User, UserCheck, X, Check, ArrowRightLeft, GraduationCap, TrendingUp, Briefcase, Search } from 'lucide-react';
 
 export function QuickActionModal({
@@ -10,11 +11,20 @@ export function QuickActionModal({
   onClose,
   onConfirm
 }) {
-  const { activeConcursoObj, activeEtapa, aspirantes } = useCargos();
+  const { activeConcursoObj, activeConcursoId, activeEtapa, getAspirantesByConcurso } = useCargos();
   const [nombre, setNombre] = useState('');
   const [dni, setDni] = useState('');
   const [aspQuery, setAspQuery] = useState('');
   const inputRef = useRef(null);
+
+  const isAsignar = actionType === 'asignar';
+  const targetConcursoId = cargo?.concurso_id || activeConcursoId;
+  const targetEtapa = isAsignar ? activeEtapa : cargo?.concurso_asignacion || activeEtapa;
+
+  const aspirantes = useMemo(
+    () => getAspirantesByConcurso(targetConcursoId, targetEtapa),
+    [getAspirantesByConcurso, targetConcursoId, targetEtapa]
+  );
 
   useEffect(() => {
     if (cargo && isOpen) {
@@ -63,7 +73,6 @@ export function QuickActionModal({
     onClose();
   };
 
-  const isAsignar = actionType === 'asignar';
   const etapaMeta = getEtapaMeta(isAsignar ? activeEtapa : cargo.concurso_asignacion || activeEtapa);
   const tipoId = etapaMeta.id;
   const TipoIcon =
@@ -156,13 +165,15 @@ export function QuickActionModal({
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1">
               Nombre y Apellido del Aspirante
             </label>
-            <input
-              ref={inputRef}
-              type="text"
-              placeholder="Ej. Gómez, María Laura"
+            <AspiranteAutocomplete
+              inputRef={inputRef}
               value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 font-medium"
+              aspirantes={aspirantes}
+              placeholder="Ej. Gómez, María Laura"
+              accentColor={isAsignar ? 'sky' : 'rose'}
+              onChange={(val) => setNombre(val)}
+              onSelectAspirante={(asp) => handleSelectAspirante(asp)}
+              inputClassName="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 pr-9 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 font-medium"
             />
           </div>
 
