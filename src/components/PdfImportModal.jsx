@@ -559,6 +559,7 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
                       <th className="p-2.5">Cat / Mod</th>
                       <th className="p-2.5">Zona / Jornada</th>
                       <th className="p-2.5">Localidad</th>
+                      <th className="p-2.5">Origen de la Vacante</th>
                       <th className="p-2.5">Estado</th>
                       <th className="p-2.5 text-center">Acción</th>
                     </tr>
@@ -620,6 +621,15 @@ export function PdfImportModal({ isOpen, onClose, onSaveBatch }) {
                             value={row.localidad}
                             onChange={(e) => handleUpdateField(idx, 'localidad', e.target.value)}
                             className="w-28 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-rose-300 font-medium focus:outline-none focus:border-sky-500"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={row.origen || ''}
+                            onChange={(e) => handleUpdateField(idx, 'origen', e.target.value)}
+                            className="w-56 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-sky-500"
+                            placeholder="Origen de la vacante..."
                           />
                         </td>
                         <td className="p-2">

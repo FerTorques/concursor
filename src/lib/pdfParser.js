@@ -19,8 +19,8 @@ const HEADER_MATCHERS = [
   { key: 'cat', regex: /^cat\.?$/i },
   { key: 'zona', regex: /^zona$/i },
   { key: 'jornada', regex: /^jornada$/i },
-  { key: 'localidad', regex: /^localidad$/i },
-  { key: 'origen', regex: /^origen(\s+de\s+la\s+vacante)?$/i }
+  { key: 'localidad', regex: /^localidad/i },
+  { key: 'origen', regex: /^origen(\s|$|:)/i }
 ];
 
 function matchHeaderKey(text) {
@@ -366,14 +366,22 @@ export async function parsearPdfPlanilla(fileOrBuffer, options = {}) {
     );
   }
 
+  const colsList = schemaBounds ? schemaBounds.map((b) => b.key) : [];
+
   if (aplicarReglas) {
     const resultado = aplicarReglasNormativas(rawRows);
     return {
       rawRows,
       cargos: resultado.cargos,
-      reporte: resultado.reporte,
+      reporte: {
+        ...resultado.reporte,
+        logs: [
+          `Columnas detectadas en PDF: ${colsList.join(', ')}`,
+          ...resultado.reporte.logs
+        ]
+      },
       numPages,
-      columnasDetectadas: schemaBounds ? schemaBounds.map((b) => b.key) : []
+      columnasDetectadas: colsList
     };
   }
 
@@ -384,9 +392,12 @@ export async function parsearPdfPlanilla(fileOrBuffer, options = {}) {
       exclusiones: 0,
       inclusiones: 0,
       rectificaciones: 0,
-      logs: [`Lectura directa del PDF completada: ${rawRows.length} cargos extraídos en ${numPages} páginas (sin reglas normativas adicionales).`]
+      logs: [
+        `Columnas detectadas en PDF: ${colsList.join(', ')}`,
+        `Lectura directa del PDF completada: ${rawRows.length} cargos extraídos en ${numPages} páginas (sin reglas normativas adicionales).`
+      ]
     },
     numPages,
-    columnasDetectadas: schemaBounds ? schemaBounds.map((b) => b.key) : []
+    columnasDetectadas: colsList
   };
 }
