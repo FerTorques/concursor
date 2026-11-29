@@ -351,7 +351,8 @@ export function AdminDashboard({ onNavigate }) {
     const link = document.createElement('a');
     link.href = url;
     const safeSlug = activeConcursoObj?.slug || 'concurso';
-    link.setAttribute('download', `Acta_${safeSlug}_${new Date().toISOString().slice(0, 10)}.csv`);
+    const filePrefix = isClosed ? 'Tabla' : 'Acta';
+    link.setAttribute('download', `${filePrefix}_${safeSlug}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -506,7 +507,7 @@ export function AdminDashboard({ onNavigate }) {
             <button
               onClick={handleExportCSV}
               className="p-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
-              title="Descargar Acta en CSV / Excel"
+              title={isClosed ? 'Descargar Tabla en CSV / Excel' : 'Descargar Acta en CSV / Excel'}
             >
               <Download className="w-4 h-4" />
             </button>

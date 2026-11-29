@@ -94,7 +94,7 @@ export function ConcursosLanding({ onNavigate }) {
           }`}
         >
           <Radio className="w-4 h-4" />
-          <span>{isClosed ? 'Ver Acta Final (Solo Lectura)' : 'Abrir Pizarra en Vivo'}</span>
+          <span>{isClosed ? 'Ver Tabla Final (Solo Lectura)' : 'Abrir Pizarra en Vivo'}</span>
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>

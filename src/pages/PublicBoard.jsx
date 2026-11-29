@@ -243,7 +243,7 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
               {isClosed ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-black bg-slate-800 text-slate-300 border border-slate-600">
                   <Lock className="w-3 h-3" />
-                  CONCURSO CERRADO • ACTA FINAL
+                  CONCURSO CERRADO • TABLA FINAL
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
