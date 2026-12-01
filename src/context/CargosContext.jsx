@@ -18,6 +18,7 @@ const CONCURSOS_LOCAL_KEY = 'concursor_concursos_v2';
 const ASPIRANTES_LOCAL_KEY = 'concursor_aspirantes_v2';
 const OPERADORES_LOCAL_KEY = 'concursor_operadores_v2';
 const WALL_LOCAL_KEY = 'concursor_admin_wall_v1';
+const CUSTOM_COORDS_LOCAL_KEY = 'concursor_custom_coords_v1';
 const BROADCAST_CHANNEL_NAME = 'concursor_live_channel';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -192,6 +193,7 @@ export function CargosProvider({ children }) {
   const [aspirantesAll, setAspirantesAll] = useState([]);
   const [operadores, setOperadores] = useState([]);
   const [wallMessages, setWallMessages] = useState([]);
+  const [customCoords, setCustomCoords] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -437,6 +439,8 @@ export function CargosProvider({ children }) {
           setOperadores(payload.operadores);
         } else if (type === 'WALL_UPDATE' && Array.isArray(payload?.messages)) {
           setWallMessages(payload.messages);
+        } else if (type === 'COORDS_UPDATE' && payload?.coords) {
+          setCustomCoords(payload.coords);
         }
       };
     } catch (e) {
@@ -490,6 +494,9 @@ export function CargosProvider({ children }) {
 
         const storedWall = localStorage.getItem(WALL_LOCAL_KEY);
         if (storedWall) setWallMessages(JSON.parse(storedWall));
+
+        const storedCoords = localStorage.getItem(CUSTOM_COORDS_LOCAL_KEY);
+        if (storedCoords) setCustomCoords(JSON.parse(storedCoords));
 
         setIsRealtimeConnected(true);
       } catch (e) {
@@ -592,7 +599,7 @@ export function CargosProvider({ children }) {
             const { data: cfgRows } = await supabase
               .from('concurso_config')
               .select('key, value')
-              .in('key', ['active_concurso_id', 'admin_wall_messages']);
+              .in('key', ['active_concurso_id', 'admin_wall_messages', 'custom_biblioteca_coords']);
             if (cfgRows) {
               for (const row of cfgRows) {
                 if (row.key === 'active_concurso_id' && row.value) {
@@ -602,6 +609,16 @@ export function CargosProvider({ children }) {
                   try {
                     const parsedWall = JSON.parse(row.value);
                     if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
+                  } catch {
+                    // Ignorar JSON inválido
+                  }
+                } else if (row.key === 'custom_biblioteca_coords' && row.value) {
+                  try {
+                    const parsedCoords = JSON.parse(row.value);
+                    if (parsedCoords && typeof parsedCoords === 'object') {
+                      setCustomCoords(parsedCoords);
+                      localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, row.value);
+                    }
                   } catch {
                     // Ignorar JSON inválido
                   }
@@ -658,6 +675,16 @@ export function CargosProvider({ children }) {
                   try {
                     const parsedWall = JSON.parse(payload.new.value);
                     if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
+                  } catch {
+                    // Ignorar
+                  }
+                } else if (payload.new?.key === 'custom_biblioteca_coords' && payload.new?.value) {
+                  try {
+                    const parsedCoords = JSON.parse(payload.new.value);
+                    if (parsedCoords && typeof parsedCoords === 'object') {
+                      setCustomCoords(parsedCoords);
+                      localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, payload.new.value);
+                    }
                   } catch {
                     // Ignorar
                   }
@@ -1700,6 +1727,70 @@ export function CargosProvider({ children }) {
     [wallMessages, saveWallMessages]
   );
 
+  const persistCustomCoords = useCallback(
+    async (nextMap) => {
+      setCustomCoords(nextMap);
+      try {
+        localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, JSON.stringify(nextMap));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'COORDS_UPDATE',
+            payload: { coords: nextMap }
+          });
+        }
+      } catch {
+        // Ignorar
+      }
+      if (usingSupabase && supabase) {
+        const { error: cfgErr } = await supabase
+          .from('concurso_config')
+          .upsert(
+            {
+              key: 'custom_biblioteca_coords',
+              value: JSON.stringify(nextMap),
+              updated_at: new Date().toISOString()
+            },
+            { onConflict: 'key' }
+          );
+        if (cfgErr) throw cfgErr;
+      }
+    },
+    [usingSupabase]
+  );
+
+  const saveCustomCoord = useCallback(
+    async (coordKey, { lat, lng, direccion = '' }) => {
+      if (!coordKey) return;
+      const parsedLat = Number(lat);
+      const parsedLng = Number(lng);
+      if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+        throw new Error('Latitud o longitud inválida.');
+      }
+      const nextMap = {
+        ...customCoords,
+        [coordKey]: {
+          lat: parsedLat,
+          lng: parsedLng,
+          direccion: String(direccion || '').trim(),
+          updated_at: new Date().toISOString(),
+          updated_by: sessionUser?.email || ''
+        }
+      };
+      await persistCustomCoords(nextMap);
+    },
+    [customCoords, sessionUser, persistCustomCoords]
+  );
+
+  const removeCustomCoord = useCallback(
+    async (coordKey) => {
+      if (!coordKey || !customCoords[coordKey]) return;
+      const nextMap = { ...customCoords };
+      delete nextMap[coordKey];
+      await persistCustomCoords(nextMap);
+    },
+    [customCoords, persistCustomCoords]
+  );
+
   const value = {
     // Tipos y concursos
     tiposConcurso,
@@ -1751,6 +1842,9 @@ export function CargosProvider({ children }) {
     wallMessages,
     postWallMessage,
     deleteWallMessage,
+    customCoords,
+    saveCustomCoord,
+    removeCustomCoord,
     updateCargo,
     undoLastAction,
     batchSaveCargos,

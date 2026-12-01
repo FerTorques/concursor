@@ -1005,6 +1005,7 @@ export function AdminDashboard({ onNavigate }) {
         cargo={mapCargo}
         isOpen={Boolean(mapCargo)}
         onClose={() => setMapCargo(null)}
+        allowEdit={Boolean(sessionUser)}
       />
 
       <PdfImportModal

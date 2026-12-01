@@ -593,10 +593,18 @@ export const LOCALIDAD_CENTROIDS = {
   "villa rio bermejito": { localidad: "Villa Río Bermejito", lat: -25.6535455, lng: -60.2618273, count: 5 },
 };
 
-const normalizeBp = (bp) => {
+export const normalizeBp = (bp) => {
   const match = String(bp ?? '').match(/\d+/);
   return match ? String(parseInt(match[0], 10)) : '';
 };
+
+export function getCoordKeyForCargo(cargo) {
+  if (!cargo) return null;
+  const bpKey = normalizeBp(cargo.bp);
+  if (bpKey) return `bp:${bpKey}`;
+  if (cargo.id) return `cargo:${cargo.id}`;
+  return null;
+}
 
 export const normalizeLocalidad = (value) =>
   String(value ?? '')
@@ -617,9 +625,25 @@ export function getLocalidadCoords(localidad) {
   return key ? LOCALIDAD_CENTROIDS[key] || null : null;
 }
 
-// Resuelve coordenadas por BP y, si no existe, por centroide de localidad.
-export function getCargoCoords(cargo) {
+// Resuelve coordenadas personalizadas, por BP o, si no existe, por centroide de localidad.
+export function getCargoCoords(cargo, customCoordsMap = null) {
   if (!cargo) return null;
+  if (customCoordsMap && typeof customCoordsMap === 'object') {
+    const bpKey = normalizeBp(cargo.bp);
+    const byBp = bpKey ? customCoordsMap[`bp:${bpKey}`] : null;
+    const byId = cargo.id ? customCoordsMap[`cargo:${cargo.id}`] : null;
+    const custom = byBp || byId;
+    if (custom && Number.isFinite(Number(custom.lat)) && Number.isFinite(Number(custom.lng))) {
+      return {
+        lat: Number(custom.lat),
+        lng: Number(custom.lng),
+        direccion: custom.direccion || '',
+        localidad: cargo.localidad || '',
+        nombre: cargo.nombre || '',
+        source: 'custom'
+      };
+    }
+  }
   const porBp = getBibliotecaCoords(cargo.bp);
   if (porBp) return { ...porBp, source: 'bp' };
   const porLocalidad = getLocalidadCoords(cargo.localidad);
