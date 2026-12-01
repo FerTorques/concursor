@@ -4,6 +4,7 @@ import { Navbar } from '../components/Navbar';
 import { StatCounters } from '../components/StatCounters';
 import { CargoCard } from '../components/CargoCard';
 import { CargoDetailModal } from '../components/CargoDetailModal';
+import { LibraryMapModal } from '../components/LibraryMapModal';
 import { QuickActionModal } from '../components/QuickActionModal';
 import { PdfImportModal } from '../components/PdfImportModal';
 import { NuevoConcursoModal } from '../components/NuevoConcursoModal';
@@ -98,6 +99,7 @@ export function AdminDashboard({ onNavigate }) {
   const [isAspirantesOpen, setIsAspirantesOpen] = useState(false);
   const [isOperadoresOpen, setIsOperadoresOpen] = useState(false);
   const [selectedCargoForDetail, setSelectedCargoForDetail] = useState(null);
+  const [mapCargo, setMapCargo] = useState(null);
   const [quickActionState, setQuickActionState] = useState({
     isOpen: false,
     cargo: null,
@@ -863,6 +865,7 @@ export function AdminDashboard({ onNavigate }) {
                 adminMode={canEditCurrent}
                 isRecentlyUpdated={cargo.id === lastUpdatedId}
                 onSelect={(c) => setSelectedCargoForDetail(c)}
+                onShowMap={(c) => setMapCargo(c)}
                 onQuickAction={handleQuickAction}
               />
             ))}
@@ -986,6 +989,7 @@ export function AdminDashboard({ onNavigate }) {
           focusSearchInput(true);
         }}
         isAdmin={canEditCurrent}
+        onShowMap={(c) => setMapCargo(c)}
         onSave={async (cargoId, updateData, options) => {
           const ok = await updateCargo(cargoId, updateData, options);
           if (ok && soundEnabled) {
@@ -995,6 +999,12 @@ export function AdminDashboard({ onNavigate }) {
           }
           focusSearchInput(true);
         }}
+      />
+
+      <LibraryMapModal
+        cargo={mapCargo}
+        isOpen={Boolean(mapCargo)}
+        onClose={() => setMapCargo(null)}
       />
 
       <PdfImportModal

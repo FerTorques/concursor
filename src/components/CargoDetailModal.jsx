@@ -21,7 +21,8 @@ export function CargoDetailModal({
   isOpen, 
   onClose, 
   isAdmin = false,
-  onSave
+  onSave,
+  onShowMap
 }) {
   const { activeEtapa, etapasActivas, cargos, activeConcursoId, getAspirantesByConcurso } = useCargos();
   const [ordenInput, setOrdenInput] = useState('');
@@ -160,10 +161,15 @@ export function CargoDetailModal({
             </div>
             <div>
               <span className="text-xs text-slate-400 block font-medium">Localidad</span>
-              <span className="font-bold text-rose-400 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { if (onShowMap) onShowMap(cargo); }}
+                title="Ver ubicación en el mapa"
+                className="font-bold text-rose-400 flex items-center gap-1 rounded-md hover:text-rose-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 transition-colors"
+              >
                 <MapPin className="w-3.5 h-3.5" />
                 {cargo.localidad}
-              </span>
+              </button>
             </div>
             <div className="col-span-2">
               <span className="text-xs text-slate-400 block font-medium">Región Educativa</span>

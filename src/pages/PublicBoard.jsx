@@ -4,6 +4,7 @@ import { Navbar } from '../components/Navbar';
 import { StatCounters } from '../components/StatCounters';
 import { CargoCard } from '../components/CargoCard';
 import { CargoDetailModal } from '../components/CargoDetailModal';
+import { LibraryMapModal } from '../components/LibraryMapModal';
 import { getReglasForTipo, getEtapaMeta } from '../lib/normativeRules';
 import { playChime } from '../lib/sound';
 import {
@@ -92,6 +93,7 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
   const [selectedEstado, setSelectedEstado] = useState('todos');
   const [selectedRegion, setSelectedRegion] = useState('todas');
   const [selectedCargo, setSelectedCargo] = useState(null);
+  const [mapCargo, setMapCargo] = useState(null);
   const [showLiveBanner, setShowLiveBanner] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -468,6 +470,7 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                 projectorMode={projectorMode}
                 isRecentlyUpdated={cargo.id === lastUpdatedId || cargo.orden === lastUpdateNotice?.orden}
                 onSelect={(c) => setSelectedCargo(c)}
+                onShowMap={(c) => setMapCargo(c)}
               />
             ))}
           </div>
@@ -570,6 +573,13 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
         isOpen={Boolean(selectedCargo)}
         onClose={() => setSelectedCargo(null)}
         isAdmin={false}
+        onShowMap={(c) => setMapCargo(c)}
+      />
+
+      <LibraryMapModal
+        cargo={mapCargo}
+        isOpen={Boolean(mapCargo)}
+        onClose={() => setMapCargo(null)}
       />
     </div>
   );

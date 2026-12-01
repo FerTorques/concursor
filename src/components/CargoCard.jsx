@@ -20,7 +20,8 @@ export function CargoCard({
   isRecentlyUpdated = false,
   onSelect,
   adminMode = false,
-  onQuickAction
+  onQuickAction,
+  onShowMap
 }) {
   const {
     orden,
@@ -138,12 +139,20 @@ export function CargoCard({
           {nombre}
         </h3>
         <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 text-slate-300 mt-1 sm:mt-0.5">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onShowMap) onShowMap(cargo);
+            }}
+            title="Ver ubicación en el mapa"
+            className="flex items-center gap-1.5 min-w-0 text-left rounded-md hover:text-rose-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 transition-colors"
+          >
             <MapPin className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />
             <span className={`font-semibold truncate ${projectorMode ? 'text-lg text-slate-200' : 'text-sm'}`}>
               {localidad}
             </span>
-          </div>
+          </button>
           <span className="hidden sm:inline text-slate-500">•</span>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-400">
             <span>Cat: <strong className="text-slate-200">{cat || '1ª'}</strong></span>
