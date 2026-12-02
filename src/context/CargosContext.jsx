@@ -639,57 +639,13 @@ export function CargosProvider({ children }) {
             if (aspData) setAspirantesAll(aspData);
           }
 
-          // 6. Realtime
+          // 6. Realtime (solo adjudicaciones: UPDATE sobre cargos)
           subscription = supabase
             .channel('concursor-v2-realtime')
             .on(
               'postgres_changes',
-              { event: '*', schema: 'public', table: SUPABASE_TABLE },
+              { event: 'UPDATE', schema: 'public', table: SUPABASE_TABLE },
               handleSupabaseCargoChange
-            )
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: 'concursos' },
-              (payload) => {
-                const { eventType, new: newRec, old: oldRec } = payload;
-                setConcursos((prev) => {
-                  if (eventType === 'INSERT') return [newRec, ...prev.filter((c) => c.id !== newRec.id)];
-                  if (eventType === 'UPDATE') return prev.map((c) => (c.id === newRec.id ? newRec : c));
-                  if (eventType === 'DELETE') return prev.filter((c) => c.id !== oldRec.id);
-                  return prev;
-                });
-              }
-            )
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: 'concurso_config' },
-              (payload) => {
-                if (payload.new?.key === 'active_concurso_id' && payload.new?.value) {
-                  setActiveConcursoIdState(payload.new.value);
-                  try {
-                    localStorage.setItem(CONCURSO_ID_STORAGE_KEY, payload.new.value);
-                  } catch {
-                    // Ignorar
-                  }
-                } else if (payload.new?.key === 'admin_wall_messages' && payload.new?.value) {
-                  try {
-                    const parsedWall = JSON.parse(payload.new.value);
-                    if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
-                  } catch {
-                    // Ignorar
-                  }
-                } else if (payload.new?.key === 'custom_biblioteca_coords' && payload.new?.value) {
-                  try {
-                    const parsedCoords = JSON.parse(payload.new.value);
-                    if (parsedCoords && typeof parsedCoords === 'object') {
-                      setCustomCoords(parsedCoords);
-                      localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, payload.new.value);
-                    }
-                  } catch {
-                    // Ignorar
-                  }
-                }
-              }
             )
             .subscribe((status) => {
               setIsRealtimeConnected(status === 'SUBSCRIBED');
