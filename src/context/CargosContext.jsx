@@ -192,8 +192,20 @@ export function CargosProvider({ children }) {
       }
     }
 
+    let allowedConcursoIds = null;
+
+    function isAllowedCargo(row) {
+      if (!row) return false;
+      if (!allowedConcursoIds) return true;
+      return !row.concurso_id || allowedConcursoIds.has(row.concurso_id);
+    }
+
     function handleSupabaseChange(payload) {
       const { eventType, new: newRecord, old: oldRecord } = payload;
+      const targetRecord = eventType === 'DELETE' ? oldRecord : newRecord;
+      if (targetRecord && !isAllowedCargo(targetRecord)) {
+        return;
+      }
       setCargos((prev) => {
         let updatedList;
         if (eventType === 'INSERT') {
@@ -229,17 +241,38 @@ export function CargosProvider({ children }) {
           const currentUser = sessionData?.session?.user || null;
           setSessionUser(currentUser);
 
+          // Separar cargos por concurso: si existe tabla concursos (V2), excluir concursos nuevos (ej. traslado_directores / ascenso_jerarquia)
+          try {
+            const { data: concursosList } = await supabase
+              .from('concursos')
+              .select('id, tipo_id, estado, created_at')
+              .order('created_at', { ascending: true });
+            if (Array.isArray(concursosList) && concursosList.length > 0) {
+              const legacyTypes = new Set(['acto_comun', 'traslado', 'traslado_comun', 'ingreso']);
+              const legacyConcursos = concursosList.filter((c) => legacyTypes.has(c.tipo_id));
+              allowedConcursoIds = new Set(legacyConcursos.map((c) => c.id));
+            }
+          } catch {
+            // Si aún no existe la tabla concursos, mantener comportamiento V1
+          }
+
           const { data, error: sbError } = await supabase
             .from(SUPABASE_TABLE)
             .select('*')
             .order('orden', { ascending: true });
 
+          const filteredData = Array.isArray(data) ? data.filter(isAllowedCargo) : data;
+
           if (sbError) {
             console.error('Error al consultar Supabase:', sbError);
             setError(sbError.message);
             cargarDatosLocales();
+          } else if (filteredData && filteredData.length > 0) {
+            setCargos(sortByOrden(filteredData));
+            setIsRealtimeConnected(true);
           } else if (data && data.length > 0) {
-            setCargos(sortByOrden(data));
+            // Existen cargos en BD pero pertenecen a otros concursos aún no publicados en producción
+            setCargos([]);
             setIsRealtimeConnected(true);
           } else if (currentUser) {
             const seedRows = INITIAL_CARGOS.map((c) => toSupabasePayload(c));
