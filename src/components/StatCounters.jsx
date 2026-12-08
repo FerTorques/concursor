@@ -41,13 +41,18 @@ export function StatCounters({
       {
         key: 'traslado',
         label: 'Traslado Común',
-        count: showCupoBar ? `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}` : stats.asignadasTraslado,
+        count:
+          showCupoBar && stats.cupoRestanteTraslado > 0
+            ? `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}`
+            : stats.asignadasTraslado,
         color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
         icon: ArrowRightLeft,
         badgeText: !showCupoBar
           ? 'Vacantes adjudicadas en traslado'
           : stats.isCupoTrasladoAlcanzado
           ? '¡Cupo 50% completado!'
+          : stats.cupoRestanteTraslado === 0
+          ? 'Remanente pasado a Ingreso'
           : `Cupo máx. 50% por región (${stats.cupoRestanteTraslado} restan)`
       },
       {
@@ -170,8 +175,8 @@ export function StatCounters({
         })}
       </div>
 
-      {/* Barra de progreso de cupo del 50% (solo en Admin) */}
-      {!projectorMode && showCupoBar && tieneCupo50 && (
+      {/* Barra de progreso de cupo del 50% (solo en Admin mientras queden vacantes disponibles para traslado) */}
+      {!projectorMode && showCupoBar && tieneCupo50 && stats.cupoRestanteTraslado > 0 && (
         <div className="p-2.5 px-3.5 bg-slate-900/90 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold text-sky-400">Cupo Traslado Común (50% por región):</span>

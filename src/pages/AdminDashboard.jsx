@@ -37,7 +37,9 @@ import {
   Shield,
   MessageSquare,
   Send,
-  Trash2
+  Trash2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 function getTipoIcon(tipoId) {
@@ -76,6 +78,7 @@ export function AdminDashboard({ onNavigate }) {
     canOperateConcurso,
     cerrarConcurso,
     reabrirConcurso,
+    setEstadoConcurso,
     deleteConcurso,
     aspirantes,
     wallMessages,
@@ -109,6 +112,7 @@ export function AdminDashboard({ onNavigate }) {
   const [undoNotice, setUndoNotice] = useState(null);
   const [closingInProgress, setClosingInProgress] = useState(false);
   const [reopeningInProgress, setReopeningInProgress] = useState(false);
+  const [togglingEstado, setTogglingEstado] = useState(false);
   const [showDeleteConcursoModal, setShowDeleteConcursoModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingInProgress, setDeletingInProgress] = useState(false);
@@ -287,6 +291,26 @@ export function AdminDashboard({ onNavigate }) {
     }
   };
 
+  const handleToggleBorrador = async () => {
+    if (!activeConcursoObj || isClosed || !isAdminOrSuper) return;
+    const isBorrador = activeConcursoObj.estado === 'borrador';
+    const nextEstado = isBorrador ? 'activo' : 'borrador';
+    setTogglingEstado(true);
+    try {
+      await setEstadoConcurso(activeConcursoObj.id, nextEstado);
+      showNotice(
+        isBorrador
+          ? `Concurso "${activeConcursoObj.titulo}" publicado en la pizarra pública.`
+          : `Concurso "${activeConcursoObj.titulo}" pasado a Borrador (oculto al público).`,
+        'success'
+      );
+    } catch (err) {
+      showNotice(`Error al cambiar visibilidad: ${err?.message || 'desconocido'}`);
+    } finally {
+      setTogglingEstado(false);
+    }
+  };
+
   const handleConfirmDeleteConcurso = async (e) => {
     e?.preventDefault();
     if (!activeConcursoObj || !isSuperAdmin) return;
@@ -326,25 +350,30 @@ export function AdminDashboard({ onNavigate }) {
       'Reserva DNI',
       'Normativa'
     ];
+    const sanitizeCsvCell = (val) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const tituloConcurso = activeConcursoObj?.titulo || 'Concurso';
     const rows = cargos.map((c) => [
       c.orden,
-      `"${c.region || ''}"`,
-      `"${c.nombre || ''}"`,
-      c.bp || '',
-      c.cat || '',
-      c.mod || '',
-      c.zona || '',
-      c.jornada || '',
-      `"${c.localidad || ''}"`,
-      `"${c.origen || ''}"`,
-      c.estado,
-      `"${tituloConcurso}"`,
-      `"${c.titular_nombre || ''}"`,
-      `"${c.titular_dni || ''}"`,
-      `"${c.reserva_nombre || ''}"`,
-      `"${c.reserva_dni || ''}"`,
-      `"${c.etiqueta_normativa || ''}"`
+      sanitizeCsvCell(c.region || ''),
+      sanitizeCsvCell(c.nombre || ''),
+      sanitizeCsvCell(c.bp || ''),
+      sanitizeCsvCell(c.cat || ''),
+      sanitizeCsvCell(c.mod || ''),
+      sanitizeCsvCell(c.zona || ''),
+      sanitizeCsvCell(c.jornada || ''),
+      sanitizeCsvCell(c.localidad || ''),
+      sanitizeCsvCell(c.origen || ''),
+      sanitizeCsvCell(c.estado),
+      sanitizeCsvCell(tituloConcurso),
+      sanitizeCsvCell(c.titular_nombre || ''),
+      sanitizeCsvCell(c.titular_dni || ''),
+      sanitizeCsvCell(c.reserva_nombre || ''),
+      sanitizeCsvCell(c.reserva_dni || ''),
+      sanitizeCsvCell(c.etiqueta_normativa || '')
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -461,15 +490,43 @@ export function AdminDashboard({ onNavigate }) {
             )}
 
             {isAdminOrSuper && activeConcursoObj && !isClosed && (
-              <button
-                onClick={handleCerrarConcurso}
-                disabled={closingInProgress}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/60 hover:bg-rose-900 text-rose-200 border border-rose-700/60 transition-colors"
-                title="Finalizar e inhabilitar modificaciones en este concurso"
-              >
-                <Lock className="w-4 h-4" />
-                <span>{closingInProgress ? 'Cerrando...' : 'Cerrar Concurso'}</span>
-              </button>
+              <>
+                <button
+                  onClick={handleToggleBorrador}
+                  disabled={togglingEstado}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                    activeConcursoObj.estado === 'borrador'
+                      ? 'bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border-emerald-700/60'
+                      : 'bg-amber-950/50 hover:bg-amber-900/70 text-amber-200 border-amber-700/60'
+                  }`}
+                  title={
+                    activeConcursoObj.estado === 'borrador'
+                      ? 'Publicar concurso en la vista pública'
+                      : 'Pasar a Borrador para ocultar al público mientras se preparan vacantes'
+                  }
+                >
+                  {activeConcursoObj.estado === 'borrador' ? (
+                    <>
+                      <Eye className="w-4 h-4" />
+                      <span>{togglingEstado ? 'Publicando...' : 'Publicar'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="w-4 h-4" />
+                      <span>{togglingEstado ? 'Ocultando...' : 'Pasar a Borrador'}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={handleCerrarConcurso}
+                  disabled={closingInProgress}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/60 hover:bg-rose-900 text-rose-200 border border-rose-700/60 transition-colors"
+                  title="Finalizar e inhabilitar modificaciones en este concurso"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>{closingInProgress ? 'Cerrando...' : 'Cerrar Concurso'}</span>
+                </button>
+              </>
             )}
 
             {isAdminOrSuper && activeConcursoObj && isClosed && (
@@ -626,7 +683,28 @@ export function AdminDashboard({ onNavigate }) {
             </div>
           )}
 
-          {/* Avisos de estado cerrado / sin permisos */}
+          {/* Avisos de estado borrador / cerrado / sin permisos */}
+          {activeConcursoObj?.estado === 'borrador' && (
+            <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-700/60 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-200">
+              <div className="flex items-center gap-2.5">
+                <EyeOff className="w-5 h-5 text-amber-400 flex-shrink-0" />
+                <span>
+                  <strong>Modo Borrador (oculto al público):</strong> Podés cargar vacantes y aspirantes sin que se muestre en la portada pública.
+                </span>
+              </div>
+              {isAdminOrSuper && (
+                <button
+                  onClick={handleToggleBorrador}
+                  disabled={togglingEstado}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>{togglingEstado ? 'Publicando...' : 'Publicar en Pizarra'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {isClosed && (
             <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-600 flex flex-wrap items-center justify-between gap-2.5 text-xs text-slate-200">
               <div className="flex items-center gap-2.5">

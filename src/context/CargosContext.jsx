@@ -130,14 +130,18 @@ export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
 
   // Regla: 50% de los cargos habilitados por CADA región educativa.
   // Cuando no es exacto (impar), se habilita 1 cargo más (Math.ceil).
+  // Los cargos no adjudicados en traslado que pasan y se adjudican en ingreso dejan de estar disponibles para traslado.
   const regionMap = {};
   for (const c of cargosList) {
     const reg = c.region || 'Sin Región';
     if (!regionMap[reg]) {
-      regionMap[reg] = { habilitadas: 0, asignadasTraslado: 0 };
+      regionMap[reg] = { habilitadas: 0, asignadasTraslado: 0, disponibles: 0 };
     }
     if (c.estado !== 'no_habilitada') {
       regionMap[reg].habilitadas++;
+    }
+    if (c.estado === 'disponible') {
+      regionMap[reg].disponibles++;
     }
     const etapa = c.concurso_asignacion;
     if (
@@ -150,19 +154,22 @@ export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
 
   const cupoPorRegion = {};
   let cupoMaximoTraslado = 0;
+  let cupoRestanteTraslado = 0;
   for (const [reg, info] of Object.entries(regionMap)) {
     const cupoMax = Math.ceil(info.habilitadas * 0.5);
+    const cupoRestante = Math.min(Math.max(0, cupoMax - info.asignadasTraslado), info.disponibles);
     cupoMaximoTraslado += cupoMax;
+    cupoRestanteTraslado += cupoRestante;
     cupoPorRegion[reg] = {
       habilitadas: info.habilitadas,
       asignadasTraslado: info.asignadasTraslado,
+      disponibles: info.disponibles,
       cupoMaximo: cupoMax,
-      cupoRestante: Math.max(0, cupoMax - info.asignadasTraslado),
-      alcanzado: info.asignadasTraslado >= cupoMax
+      cupoRestante,
+      alcanzado: info.asignadasTraslado >= cupoMax || info.disponibles === 0
     };
   }
 
-  const cupoRestanteTraslado = Math.max(0, cupoMaximoTraslado - asignadasTraslado);
   const isCupoTrasladoAlcanzado = asignadasTraslado >= cupoMaximoTraslado;
 
   return {
@@ -294,7 +301,15 @@ export function CargosProvider({ children }) {
     );
     if (found) return found;
 
-    // Fallback seguro si el admin autenticado aún no tiene fila en operadores
+    // Superadmin raíz de la plataforma (si aún no tiene fila explícita en tabla operadores)
+    const isRootSuperAdmin =
+      sessionUser.email?.toLowerCase() === 'admin@concursor.com' ||
+      operadores.length === 0;
+
+    if (!isRootSuperAdmin) {
+      return null;
+    }
+
     return {
       id: sessionUser.id,
       user_id: sessionUser.id,
@@ -1319,6 +1334,43 @@ export function CargosProvider({ children }) {
     [usingSupabase]
   );
 
+  // Cambiar visibilidad entre 'borrador' (oculto al público) y 'activo' (visible en portada)
+  const setEstadoConcurso = useCallback(
+    async (concursoId, nuevoEstado) => {
+      if (!concursoId || (nuevoEstado !== 'borrador' && nuevoEstado !== 'activo')) return false;
+      if (!isAdminOrSuper) {
+        throw new Error('Solo un Admin o Superadmin puede cambiar el estado del concurso.');
+      }
+      if (usingSupabase && supabase) {
+        const { data, error: updErr } = await supabase
+          .from('concursos')
+          .update({ estado: nuevoEstado })
+          .eq('id', concursoId)
+          .select()
+          .single();
+        if (updErr) throw updErr;
+        if (data) {
+          setConcursos((prev) => prev.map((c) => (c.id === concursoId ? data : c)));
+        }
+        return true;
+      } else {
+        const updated = concursosRef.current.map((c) =>
+          c.id === concursoId ? { ...c, estado: nuevoEstado } : c
+        );
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        return true;
+      }
+    },
+    [usingSupabase, isAdminOrSuper]
+  );
+
   // Eliminar concurso y TODOS sus datos asociados (solo Superadmin)
   const deleteConcurso = useCallback(
     async (concursoId) => {
@@ -1787,6 +1839,7 @@ export function CargosProvider({ children }) {
     createConcurso,
     cerrarConcurso,
     reabrirConcurso,
+    setEstadoConcurso,
     deleteConcurso,
     createOperador,
     updateOperador,
