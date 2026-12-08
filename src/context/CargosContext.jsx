@@ -600,8 +600,6 @@ export function CargosProvider({ children }) {
             .select('*')
             .order('orden', { ascending: true });
 
-          const filteredData = Array.isArray(data) ? data.filter(isAllowedCargo) : data;
-
           if (sbError) {
             console.error('Error al consultar Supabase:', sbError);
             setError(sbError.message);
