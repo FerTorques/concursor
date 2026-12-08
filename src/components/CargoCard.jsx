@@ -1,4 +1,5 @@
 import React from 'react';
+import { getEtapaMeta } from '../lib/normativeRules';
 import { 
   MapPin, 
   Clock, 
@@ -8,7 +9,9 @@ import {
   Sparkles, 
   ShieldAlert,
   ArrowRightLeft,
-  GraduationCap
+  GraduationCap,
+  TrendingUp,
+  Briefcase
 } from 'lucide-react';
 
 export function CargoCard({ 
@@ -17,7 +20,8 @@ export function CargoCard({
   isRecentlyUpdated = false,
   onSelect,
   adminMode = false,
-  onQuickAction
+  onQuickAction,
+  onShowMap
 }) {
   const {
     orden,
@@ -54,15 +58,35 @@ export function CargoCard({
       icon: Sparkles,
       accent: 'border-l-4 border-l-emerald-500'
     },
-    asignada: {
-      card: 'bg-amber-950/40 hover:bg-amber-950/60 border-amber-500/70 text-amber-50 shadow-amber-950/30 shadow-lg ring-1 ring-amber-500/30',
-      badge: concurso_asignacion === 'traslado'
-        ? 'bg-sky-500 text-slate-950 font-black border-sky-400'
-        : 'bg-amber-500 text-slate-950 font-black border-amber-400 animate-pulse-fast',
-      badgeText: 'ADJUDICADA',
-      icon: Clock,
-      accent: concurso_asignacion === 'traslado' ? 'border-l-4 border-l-sky-400' : 'border-l-4 border-l-amber-400'
-    },
+    asignada: (() => {
+      const etapaMeta = concurso_asignacion ? getEtapaMeta(concurso_asignacion) : null;
+      const isPurple = etapaMeta?.color === 'purple';
+      const isSky = etapaMeta?.color === 'sky';
+      const isRose = etapaMeta?.color === 'rose';
+      return {
+        card: isPurple
+          ? 'bg-purple-950/35 hover:bg-purple-950/55 border-purple-500/60 text-purple-50 shadow-purple-950/30 shadow-lg ring-1 ring-purple-500/30'
+          : isRose
+          ? 'bg-rose-950/30 hover:bg-rose-950/50 border-rose-500/60 text-rose-50 shadow-rose-950/30 shadow-lg ring-1 ring-rose-500/25'
+          : 'bg-amber-950/40 hover:bg-amber-950/60 border-amber-500/70 text-amber-50 shadow-amber-950/30 shadow-lg ring-1 ring-amber-500/30',
+        badge: isSky
+          ? 'bg-sky-500 text-slate-950 font-black border-sky-400'
+          : isPurple
+          ? 'bg-purple-500 text-white font-black border-purple-400'
+          : isRose
+          ? 'bg-rose-500 text-white font-black border-rose-400'
+          : 'bg-amber-500 text-slate-950 font-black border-amber-400 animate-pulse-fast',
+        badgeText: 'ADJUDICADA',
+        icon: Clock,
+        accent: isSky
+          ? 'border-l-4 border-l-sky-400'
+          : isPurple
+          ? 'border-l-4 border-l-purple-400'
+          : isRose
+          ? 'border-l-4 border-l-rose-400'
+          : 'border-l-4 border-l-amber-400'
+      };
+    })(),
     reservada: {
       card: 'bg-rose-950/50 hover:bg-rose-950/70 border-rose-500/80 text-rose-50 shadow-rose-950/40 shadow-lg ring-1 ring-rose-500/40',
       badge: 'bg-rose-600 text-white font-black border-rose-400 shadow-md',
@@ -135,12 +159,20 @@ export function CargoCard({
           {nombre}
         </h3>
         <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 text-slate-300 mt-1 sm:mt-0.5">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onShowMap) onShowMap(cargo);
+            }}
+            title="Ver ubicación en el mapa"
+            className="flex items-center gap-1.5 min-w-0 text-left rounded-md hover:text-rose-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 transition-colors"
+          >
             <MapPin className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />
             <span className={`font-semibold truncate ${projectorMode ? 'text-lg text-slate-200' : 'text-sm'}`}>
               {localidad}
             </span>
-          </div>
+          </button>
           <span className="hidden sm:inline text-slate-500">•</span>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-400">
             <span>Cat: <strong className="text-slate-200">{cat || '1ª'}</strong></span>
@@ -175,22 +207,32 @@ export function CargoCard({
         </div>
       )}
 
-      {/* Indicador del concurso en el que se asignó */}
-      {(estado === 'asignada' || estado === 'reservada') && concurso_asignacion && (
-        <div className="mb-2">
-          {concurso_asignacion === 'traslado' ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-500/60 shadow-sm">
-              <ArrowRightLeft className="w-3.5 h-3.5 text-sky-400" />
-              Concurso de Traslado Definitivo
+      {/* Indicador de la etapa/concurso en que se asignó */}
+      {(estado === 'asignada' || estado === 'reservada') && concurso_asignacion && (() => {
+        const meta = getEtapaMeta(concurso_asignacion);
+        const colorMap = {
+          sky: 'bg-sky-950 text-sky-300 border-sky-500/60',
+          purple: 'bg-purple-950 text-purple-300 border-purple-500/60',
+          rose: 'bg-rose-950 text-rose-300 border-rose-500/60',
+          amber: 'bg-amber-950 text-amber-300 border-amber-500/60'
+        };
+        return (
+          <div className="mb-2">
+            <span className={`inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full border shadow-sm ${colorMap[meta.color] || colorMap.sky}`}>
+              {meta.id === 'ingreso' ? (
+                <GraduationCap className="w-3.5 h-3.5" />
+              ) : meta.id === 'traslado_directores' ? (
+                <Briefcase className="w-3.5 h-3.5" />
+              ) : meta.id === 'ascenso_jerarquia' ? (
+                <TrendingUp className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+              )}
+              {meta.label}
             </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-0.5 rounded-full bg-purple-950 text-purple-300 border border-purple-500/60 shadow-sm">
-              <GraduationCap className="w-3.5 h-3.5 text-purple-400" />
-              Concurso de Ingreso a la Docencia
-            </span>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {(estado === 'asignada' || estado === 'reservada') && (
         <div className={`mt-2 p-2.5 rounded-lg border flex flex-col gap-1.5 ${
@@ -244,9 +286,9 @@ export function CargoCard({
             )}
             {estado === 'asignada' && (
               <>
-                {concurso_asignacion === 'traslado' ? (
+                {!getEtapaMeta(concurso_asignacion).permiteReservas ? (
                   <span className="text-[11px] font-semibold text-sky-300 bg-sky-950/80 px-2.5 py-2 sm:px-2 sm:py-1 rounded border border-sky-800">
-                    Sin reserva (Traslado)
+                    Sin reserva ({getEtapaMeta(concurso_asignacion).shortLabel})
                   </span>
                 ) : (
                   <button

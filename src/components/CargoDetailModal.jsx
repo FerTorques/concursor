@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useCargos } from '../context/CargosContext';
+import { getEtapaMeta } from '../lib/normativeRules';
+import { AspiranteAutocomplete } from './AspiranteAutocomplete';
 import { 
   X, 
   MapPin, 
@@ -19,9 +21,10 @@ export function CargoDetailModal({
   isOpen, 
   onClose, 
   isAdmin = false,
-  onSave
+  onSave,
+  onShowMap
 }) {
-  const { activeConcurso, cargos } = useCargos();
+  const { activeEtapa, etapasActivas, cargos, activeConcursoId, getAspirantesByConcurso } = useCargos();
   const [ordenInput, setOrdenInput] = useState('');
   const [swapOrden, setSwapOrden] = useState(true);
   const [estado, setEstado] = useState('disponible');
@@ -31,6 +34,7 @@ export function CargoDetailModal({
   const [reservaNombre, setReservaNombre] = useState('');
   const [reservaDni, setReservaDni] = useState('');
   const [observaciones, setObservaciones] = useState('');
+  const [silentCorrection, setSilentCorrection] = useState(false);
 
   // Sincronizar estado local al abrir o cambiar de cargo
   useEffect(() => {
@@ -38,14 +42,22 @@ export function CargoDetailModal({
       setOrdenInput(cargo.orden !== undefined && cargo.orden !== null ? String(cargo.orden) : '');
       setSwapOrden(true);
       setEstado(cargo.estado || 'disponible');
-      setConcursoAsignacion(cargo.concurso_asignacion || activeConcurso || 'traslado');
+      setConcursoAsignacion(cargo.concurso_asignacion || activeEtapa || 'traslado');
       setTitularNombre(cargo.titular_nombre || '');
       setTitularDni(cargo.titular_dni || '');
       setReservaNombre(cargo.reserva_nombre || '');
       setReservaDni(cargo.reserva_dni || '');
       setObservaciones(cargo.observaciones || '');
+      setSilentCorrection(cargo.estado === 'asignada' || cargo.estado === 'reservada');
     }
-  }, [cargo, activeConcurso]);
+  }, [cargo, activeEtapa]);
+
+  const targetConcursoId = cargo?.concurso_id || activeConcursoId;
+  const targetEtapa = concursoAsignacion || activeEtapa;
+  const aspirantesDelConcurso = useMemo(
+    () => getAspirantesByConcurso(targetConcursoId, targetEtapa),
+    [getAspirantesByConcurso, targetConcursoId, targetEtapa]
+  );
 
   if (!isOpen || !cargo) return null;
 
@@ -61,9 +73,10 @@ export function CargoDetailModal({
     e.preventDefault();
     if (!canSubmitOrden) return;
     if (onSave) {
+      const etapaActualMeta = getEtapaMeta(concursoAsignacion);
       let finalEstado = estado;
       const hasTitular = titularNombre.trim() !== '' || titularDni.trim() !== '';
-      const hasReserva = (reservaNombre.trim() !== '' || reservaDni.trim() !== '') && concursoAsignacion !== 'traslado';
+      const hasReserva = (reservaNombre.trim() || reservaDni.trim()) && etapaActualMeta.permiteReservas;
 
       if (finalEstado === 'disponible' && (hasTitular || hasReserva)) {
         finalEstado = hasReserva ? 'reservada' : 'asignada';
@@ -72,7 +85,7 @@ export function CargoDetailModal({
       }
 
       const clearApplicants = finalEstado === 'disponible';
-      const isTraslado = concursoAsignacion === 'traslado';
+      const sinReservas = !etapaActualMeta.permiteReservas;
       onSave(
         cargo.id,
         {
@@ -83,12 +96,13 @@ export function CargoDetailModal({
             ? ''
             : (titularNombre.trim() || (finalEstado !== 'no_habilitada' ? 'Aspirante Titular' : '')),
           titular_dni: clearApplicants ? '' : titularDni.trim(),
-          reserva_nombre: (clearApplicants || isTraslado) ? '' : reservaNombre.trim(),
-          reserva_dni: (clearApplicants || isTraslado) ? '' : reservaDni.trim(),
+          reserva_nombre: (clearApplicants || sinReservas) ? '' : reservaNombre.trim(),
+          reserva_dni: (clearApplicants || sinReservas) ? '' : reservaDni.trim(),
           observaciones: observaciones.trim()
         },
         {
-          swapOrdenWithConflict: Boolean(conflictingCargo && swapOrden)
+          swapOrdenWithConflict: Boolean(conflictingCargo && swapOrden),
+          silent: silentCorrection || finalEstado === 'disponible' || finalEstado === 'no_habilitada'
         }
       );
     }
@@ -147,10 +161,15 @@ export function CargoDetailModal({
             </div>
             <div>
               <span className="text-xs text-slate-400 block font-medium">Localidad</span>
-              <span className="font-bold text-rose-400 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { if (onShowMap) onShowMap(cargo); }}
+                title="Ver ubicación en el mapa"
+                className="font-bold text-rose-400 flex items-center gap-1 rounded-md hover:text-rose-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 transition-colors"
+              >
                 <MapPin className="w-3.5 h-3.5" />
                 {cargo.localidad}
-              </span>
+              </button>
             </div>
             <div className="col-span-2">
               <span className="text-xs text-slate-400 block font-medium">Región Educativa</span>
@@ -211,17 +230,10 @@ export function CargoDetailModal({
 
                 {cargo.concurso_asignacion && (
                   <div className="mt-2.5">
-                    {cargo.concurso_asignacion === 'traslado' ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-sky-950 text-sky-300 border border-sky-500/50">
-                        <ArrowRightLeft className="w-4 h-4 text-sky-400" />
-                        Adjudicado en: Concurso de Traslado Definitivo (Sin reservas)
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-purple-950 text-purple-300 border border-purple-500/50">
-                        <GraduationCap className="w-4 h-4 text-purple-400" />
-                        Adjudicado en: Concurso de Ingreso a la Docencia (Admite reserva)
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-sky-950 text-sky-300 border border-sky-500/50">
+                      Adjudicado en: {getEtapaMeta(cargo.concurso_asignacion).label}
+                      {getEtapaMeta(cargo.concurso_asignacion).permiteReservas ? ' (Admite reserva)' : ' (Sin reservas)'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -323,40 +335,29 @@ export function CargoDetailModal({
                 )}
               </div>
 
-              {/* Selector de Concurso para esta adjudicación */}
+              {/* Selector de Etapa / Concurso para esta adjudicación */}
               <div className="space-y-1.5 p-3 rounded-xl bg-slate-800/40 border border-slate-700/80">
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-300 block">
-                  Concurso de Adjudicación:
+                  Etapa / Concurso de Adjudicación:
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConcursoAsignacion('traslado');
-                      if (estado === 'reservada') setEstado('asignada');
-                    }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
-                      concursoAsignacion === 'traslado'
-                        ? 'bg-sky-600 text-white border-sky-400 shadow-md ring-2 ring-sky-400/40'
-                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                    }`}
-                  >
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    Traslado Definitivo (Sin reservas)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setConcursoAsignacion('ingreso')}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
-                      concursoAsignacion === 'ingreso'
-                        ? 'bg-purple-600 text-white border-purple-400 shadow-md ring-2 ring-purple-400/40'
-                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                    }`}
-                  >
-                    <GraduationCap className="w-3.5 h-3.5" />
-                    Ingreso a la Docencia (Con reservas)
-                  </button>
+                <div className={`grid grid-cols-1 ${etapasActivas.length > 1 ? 'sm:grid-cols-2' : ''} gap-2`}>
+                  {etapasActivas.map((et) => (
+                    <button
+                      key={et.id}
+                      type="button"
+                      onClick={() => {
+                        setConcursoAsignacion(et.id);
+                        if (!et.permiteReservas && estado === 'reservada') setEstado('asignada');
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
+                        concursoAsignacion === et.id
+                          ? 'bg-sky-600 text-white border-sky-400 shadow-md ring-2 ring-sky-400/40'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {et.shortLabel} ({et.permiteReservas ? 'Con reservas' : 'Sin reservas'})
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -397,11 +398,11 @@ export function CargoDetailModal({
 
                   <button
                     type="button"
-                    disabled={concursoAsignacion === 'traslado'}
+                    disabled={!getEtapaMeta(concursoAsignacion).permiteReservas}
                     onClick={() => setEstado('reservada')}
-                    title={concursoAsignacion === 'traslado' ? 'En Traslado Definitivo no se admiten reservas' : 'Adjudicar 2° aspirante en reserva'}
+                    title={!getEtapaMeta(concursoAsignacion).permiteReservas ? 'Esta etapa no admite reservas' : 'Adjudicar 2° aspirante en reserva'}
                     className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                      concursoAsignacion === 'traslado'
+                      !getEtapaMeta(concursoAsignacion).permiteReservas
                         ? 'bg-slate-800/40 text-slate-500 border-slate-800 cursor-not-allowed opacity-50'
                         : estado === 'reservada'
                         ? 'bg-rose-600 text-white border-rose-400 shadow-md ring-2 ring-rose-400/50'
@@ -423,9 +424,9 @@ export function CargoDetailModal({
                     No Habilitada
                   </button>
                 </div>
-                {concursoAsignacion === 'traslado' && (
+                {!getEtapaMeta(concursoAsignacion).permiteReservas && (
                   <p className="text-[11px] text-sky-400 italic">
-                    * En el Concurso de Traslado Definitivo no se admiten reservas. El cargo queda cubierto con el titular.
+                    * En {getEtapaMeta(concursoAsignacion).label} no se admiten reservas. El cargo queda cubierto con el titular.
                   </p>
                 )}
               </div>
@@ -437,19 +438,32 @@ export function CargoDetailModal({
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-slate-400 block mb-1">Nombre y Apellido</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Gómez, María Laura"
+                    <label className="text-xs text-slate-400 block mb-1">
+                      Nombre y Apellido
+                      {aspirantesDelConcurso.length > 0 && (
+                        <span className="ml-1.5 text-[10px] text-purple-300 font-semibold">
+                          ({aspirantesDelConcurso.length} en padrón)
+                        </span>
+                      )}
+                    </label>
+                    <AspiranteAutocomplete
                       value={titularNombre}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      aspirantes={aspirantesDelConcurso}
+                      placeholder="Ej. Gómez, María Laura"
+                      accentColor="amber"
+                      onChange={(val) => {
                         setTitularNombre(val);
                         if (val.trim() !== '' && estado === 'disponible') {
                           setEstado('asignada');
                         }
                       }}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                      onSelectAspirante={(asp) => {
+                        setTitularNombre(asp.apellido_nombres || '');
+                        setTitularDni(asp.dni || '');
+                        if (estado === 'disponible') {
+                          setEstado('asignada');
+                        }
+                      }}
                     />
                   </div>
                   <div>
@@ -487,19 +501,32 @@ export function CargoDetailModal({
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs text-slate-400 block mb-1">Nombre y Apellido</label>
-                      <input
-                        type="text"
-                        placeholder="Ej. Benítez, Clara Inés"
+                      <label className="text-xs text-slate-400 block mb-1">
+                        Nombre y Apellido
+                        {aspirantesDelConcurso.length > 0 && (
+                          <span className="ml-1.5 text-[10px] text-purple-300 font-semibold">
+                            ({aspirantesDelConcurso.length} en padrón)
+                          </span>
+                        )}
+                      </label>
+                      <AspiranteAutocomplete
                         value={reservaNombre}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                        aspirantes={aspirantesDelConcurso}
+                        placeholder="Ej. Benítez, Clara Inés"
+                        accentColor="rose"
+                        onChange={(val) => {
                           setReservaNombre(val);
                           if (val.trim() !== '' && (estado === 'disponible' || estado === 'asignada')) {
                             setEstado('reservada');
                           }
                         }}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"
+                        onSelectAspirante={(asp) => {
+                          setReservaNombre(asp.apellido_nombres || '');
+                          setReservaDni(asp.dni || '');
+                          if (estado === 'disponible' || estado === 'asignada') {
+                            setEstado('reservada');
+                          }
+                        }}
                       />
                     </div>
                     <div>
@@ -533,6 +560,21 @@ export function CargoDetailModal({
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={silentCorrection}
+                  onChange={(e) => setSilentCorrection(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-600 bg-slate-900 text-amber-500 focus:ring-amber-500"
+                />
+                <span className="text-xs text-slate-300 leading-relaxed">
+                  <strong className="text-white block">Corrección de datos o liberación por error</strong>
+                  <span className="text-slate-400">
+                    Si está marcado, se guardarán los cambios sin mostrar la notificación push gigante en la pizarra pública.
+                  </span>
+                </span>
+              </label>
 
               <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-800">
                 <button

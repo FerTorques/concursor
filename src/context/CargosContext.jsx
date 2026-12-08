@@ -1,14 +1,43 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase, isSupabaseConfigured, SUPABASE_TABLE } from '../lib/supabase';
 import { INITIAL_CARGOS } from '../data/initialData';
+import {
+  TIPOS_CONCURSO_FALLBACK,
+  getReglasForTipo,
+  getEtapasForTipo,
+  getEtapaMeta,
+  normalizeTipoId
+} from '../lib/normativeRules';
 
 const CargosContext = createContext(null);
 
 const STORAGE_KEY = 'concursor_cargos_v1';
 const HISTORY_KEY = 'concursor_history_v1';
-const CONCURSO_STORAGE_KEY = 'concursor_active_concurso';
+const CONCURSO_ID_STORAGE_KEY = 'concursor_active_concurso_id';
+const CONCURSOS_LOCAL_KEY = 'concursor_concursos_v2';
+const ASPIRANTES_LOCAL_KEY = 'concursor_aspirantes_v2';
+const OPERADORES_LOCAL_KEY = 'concursor_operadores_v2';
+const WALL_LOCAL_KEY = 'concursor_admin_wall_v1';
+const CUSTOM_COORDS_LOCAL_KEY = 'concursor_custom_coords_v1';
 const BROADCAST_CHANNEL_NAME = 'concursor_live_channel';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const DEFAULT_LOCAL_CONCURSOS = [
+  {
+    id: 'local-acto-comun-55-47',
+    tipo_id: 'acto_comun',
+    titulo: 'Concurso de Traslados N° 55 e Ingreso a la Docencia N° 47',
+    anio: 2026,
+    estado: 'activo',
+    etapa_activa: 'traslado',
+    descripcion: 'Cargos Bibliotecarios • Ley 647-E Art. 266 • Junta de Clasificación de Bibliotecas',
+    slug: 'traslado-55-ingreso-47-2026',
+    cerrado_at: null,
+    cerrado_by: null,
+    stats_cierre: null,
+    created_at: new Date().toISOString()
+  }
+];
 
 const CARGO_DB_FIELDS = [
   'orden',
@@ -22,6 +51,7 @@ const CARGO_DB_FIELDS = [
   'localidad',
   'origen',
   'estado',
+  'concurso_id',
   'concurso_asignacion',
   'titular_nombre',
   'titular_dni',
@@ -56,9 +86,122 @@ const toSupabasePayload = (cargo, { includeValidUuid = false } = {}) => {
   return payload;
 };
 
+export function computeConcursoStats(cargosList = [], _tipoId = 'acto_comun') {
+  const total = cargosList.length;
+  let disponibles = 0;
+  let asignadas = 0;
+  let reservadas = 0;
+  let noHabilitadas = 0;
+  let asignadasTraslado = 0;
+  let asignadasIngreso = 0;
+  let reservadasIngreso = 0;
+  let asignadasTrasladoDirectores = 0;
+  let asignadasAscenso = 0;
+
+  for (const c of cargosList) {
+    const etapa = c.concurso_asignacion;
+    if (c.estado === 'disponible') {
+      disponibles++;
+    } else if (c.estado === 'asignada') {
+      asignadas++;
+      if (etapa === 'traslado' || etapa === 'traslado_comun') {
+        asignadasTraslado++;
+      } else if (etapa === 'ingreso') {
+        asignadasIngreso++;
+      } else if (etapa === 'traslado_directores') {
+        asignadasTrasladoDirectores++;
+      } else if (etapa === 'ascenso_jerarquia') {
+        asignadasAscenso++;
+      }
+    } else if (c.estado === 'reservada') {
+      reservadas++;
+      if (etapa === 'traslado' || etapa === 'traslado_comun') {
+        asignadasTraslado++;
+      } else {
+        asignadasIngreso++;
+        reservadasIngreso++;
+      }
+    } else if (c.estado === 'no_habilitada') {
+      noHabilitadas++;
+    }
+  }
+
+  const habilitadasTotal = total - noHabilitadas;
+
+  // Regla: 50% de los cargos habilitados por CADA región educativa.
+  // Cuando no es exacto (impar), se habilita 1 cargo más (Math.ceil).
+  // Los cargos no adjudicados en traslado que pasan y se adjudican en ingreso dejan de estar disponibles para traslado.
+  const regionMap = {};
+  for (const c of cargosList) {
+    const reg = c.region || 'Sin Región';
+    if (!regionMap[reg]) {
+      regionMap[reg] = { habilitadas: 0, asignadasTraslado: 0, disponibles: 0 };
+    }
+    if (c.estado !== 'no_habilitada') {
+      regionMap[reg].habilitadas++;
+    }
+    if (c.estado === 'disponible') {
+      regionMap[reg].disponibles++;
+    }
+    const etapa = c.concurso_asignacion;
+    if (
+      (c.estado === 'asignada' || c.estado === 'reservada') &&
+      (etapa === 'traslado' || etapa === 'traslado_comun')
+    ) {
+      regionMap[reg].asignadasTraslado++;
+    }
+  }
+
+  const cupoPorRegion = {};
+  let cupoMaximoTraslado = 0;
+  let cupoRestanteTraslado = 0;
+  for (const [reg, info] of Object.entries(regionMap)) {
+    const cupoMax = Math.ceil(info.habilitadas * 0.5);
+    const cupoRestante = Math.min(Math.max(0, cupoMax - info.asignadasTraslado), info.disponibles);
+    cupoMaximoTraslado += cupoMax;
+    cupoRestanteTraslado += cupoRestante;
+    cupoPorRegion[reg] = {
+      habilitadas: info.habilitadas,
+      asignadasTraslado: info.asignadasTraslado,
+      disponibles: info.disponibles,
+      cupoMaximo: cupoMax,
+      cupoRestante,
+      alcanzado: info.asignadasTraslado >= cupoMax || info.disponibles === 0
+    };
+  }
+
+  const isCupoTrasladoAlcanzado = asignadasTraslado >= cupoMaximoTraslado;
+
+  return {
+    total,
+    disponibles,
+    asignadas,
+    reservadas,
+    noHabilitadas,
+    habilitadasTotal,
+    cupoMaximoTraslado,
+    asignadasTraslado,
+    cupoRestanteTraslado,
+    isCupoTrasladoAlcanzado,
+    cupoPorRegion,
+    asignadasIngreso,
+    reservadasIngreso,
+    asignadasTrasladoDirectores,
+    asignadasAscenso
+  };
+}
+
 export function CargosProvider({ children }) {
   const usingSupabase = isSupabaseConfigured();
-  const [cargos, setCargos] = useState([]);
+
+  const [tiposConcurso, setTiposConcurso] = useState(TIPOS_CONCURSO_FALLBACK);
+  const [concursos, setConcursos] = useState([]);
+  const [allCargos, setAllCargos] = useState([]);
+  const [aspirantesAll, setAspirantesAll] = useState([]);
+  const [operadores, setOperadores] = useState([]);
+  const [wallMessages, setWallMessages] = useState([]);
+  const [customCoords, setCustomCoords] = useState({});
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [undoStack, setUndoStack] = useState(() => {
@@ -72,6 +215,7 @@ export function CargosProvider({ children }) {
   const [lastUpdatedId, setLastUpdatedId] = useState(null);
   const [lastUpdateNotice, setLastUpdateNotice] = useState(null);
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
+
   const [sessionUser, setSessionUser] = useState(() => {
     if (isSupabaseConfigured()) return null;
     try {
@@ -82,83 +226,236 @@ export function CargosProvider({ children }) {
     }
   });
 
-  // Concurso activo de operación para el Administrador ('traslado' | 'ingreso')
-  // 1. Traslado Definitivo: hasta el 50% de las vacantes, no admite reservas.
-  // 2. Ingreso a la Docencia: vacantes restantes, admite reservas solo de cargos asignados en ingreso.
-  const [activeConcurso, setActiveConcursoState] = useState(() => {
+  const [activeConcursoId, setActiveConcursoIdState] = useState(() => {
     try {
-      const saved = localStorage.getItem(CONCURSO_STORAGE_KEY);
-      return saved === 'ingreso' ? 'ingreso' : 'traslado';
+      return localStorage.getItem(CONCURSO_ID_STORAGE_KEY) || '';
     } catch {
-      return 'traslado';
+      return '';
     }
   });
-  const [hasRemoteConcursoConfig, setHasRemoteConcursoConfig] = useState(false);
-  const [hasLocalAdminOverride, setHasLocalAdminOverride] = useState(() => {
-    try {
-      const saved = localStorage.getItem(CONCURSO_STORAGE_KEY);
-      return saved === 'ingreso' || saved === 'traslado';
-    } catch {
-      return false;
-    }
-  });
-
-  const setActiveConcurso = useCallback(async (nuevoConcurso) => {
-    if (nuevoConcurso !== 'traslado' && nuevoConcurso !== 'ingreso') return;
-    setActiveConcursoState(nuevoConcurso);
-    setHasLocalAdminOverride(true);
-    try {
-      localStorage.setItem(CONCURSO_STORAGE_KEY, nuevoConcurso);
-      if (broadcastRef.current) {
-        broadcastRef.current.postMessage({
-          type: 'CONCURSO_SWITCH',
-          payload: { activeConcurso: nuevoConcurso }
-        });
-      }
-    } catch (e) {
-      console.warn('Error al guardar concurso activo:', e);
-    }
-
-    if (usingSupabase && supabase) {
-      try {
-        const { error: cfgErr } = await supabase
-          .from('concurso_config')
-          .upsert(
-            { key: 'active_concurso', value: nuevoConcurso, updated_at: new Date().toISOString() },
-            { onConflict: 'key' }
-          );
-        if (!cfgErr) {
-          setHasRemoteConcursoConfig(true);
-        }
-      } catch (e) {
-        console.warn('No se pudo sincronizar concurso activo en Supabase:', e);
-      }
-    }
-  }, [usingSupabase]);
 
   const broadcastRef = useRef(null);
-  const cargosRef = useRef([]);
+  const allCargosRef = useRef([]);
+  const concursosRef = useRef([]);
 
   useEffect(() => {
-    cargosRef.current = cargos;
-  }, [cargos]);
+    allCargosRef.current = allCargos;
+  }, [allCargos]);
 
-  // 1. Inicializar BroadcastChannel para sincronizar pestañas en modo local
+  useEffect(() => {
+    concursosRef.current = concursos;
+  }, [concursos]);
+
+  // Resolver concurso activo completo
+  const activeConcursoObj = useMemo(() => {
+    if (concursos.length === 0) return null;
+    const found = concursos.find((c) => c.id === activeConcursoId);
+    if (found) return found;
+    return concursos.find((c) => c.estado === 'activo') || concursos[0];
+  }, [concursos, activeConcursoId]);
+
+  const resolvedActiveConcursoId = activeConcursoObj?.id || '';
+
+  // Tipo y reglas del concurso activo
+  const activeTipoId = activeConcursoObj?.tipo_id || 'acto_comun';
+  const etapasActivas = useMemo(() => getEtapasForTipo(activeTipoId), [activeTipoId]);
+  const activeEtapa = useMemo(() => {
+    const savedEtapa = activeConcursoObj?.etapa_activa;
+    if (savedEtapa && etapasActivas.some((e) => e.id === savedEtapa)) {
+      return savedEtapa;
+    }
+    return etapasActivas[0]?.id || 'traslado';
+  }, [activeConcursoObj, etapasActivas]);
+
+  const reglasActivas = useMemo(
+    () => getReglasForTipo(activeTipoId, tiposConcurso, activeEtapa),
+    [activeTipoId, tiposConcurso, activeEtapa]
+  );
+
+  // Compatibilidad legacy: devuelve la etapa activa ('traslado' | 'ingreso' | 'traslado_directores' | 'ascenso_jerarquia')
+  const activeConcursoLegacy = activeEtapa;
+
+  // Operador actual y permisos
+  const operadorActual = useMemo(() => {
+    if (!sessionUser) return null;
+    if (!usingSupabase) {
+      const found = operadores.find(
+        (o) => o.email?.toLowerCase() === sessionUser.email?.toLowerCase()
+      );
+      if (found) return found;
+      return {
+        id: sessionUser.id || 'local-superadmin',
+        user_id: sessionUser.id || 'local-superadmin',
+        email: sessionUser.email,
+        display_name: sessionUser.email,
+        rol: sessionUser.role || 'superadmin',
+        concursos_asignados: [],
+        activo: true
+      };
+    }
+
+    const found = operadores.find(
+      (o) =>
+        o.user_id === sessionUser.id ||
+        o.email?.toLowerCase() === sessionUser.email?.toLowerCase()
+    );
+    if (found) return found;
+
+    // Superadmin raíz de la plataforma (si aún no tiene fila explícita en tabla operadores)
+    const isRootSuperAdmin =
+      sessionUser.email?.toLowerCase() === 'admin@concursor.com' ||
+      operadores.length === 0;
+
+    if (!isRootSuperAdmin) {
+      return null;
+    }
+
+    return {
+      id: sessionUser.id,
+      user_id: sessionUser.id,
+      email: sessionUser.email,
+      display_name: sessionUser.email,
+      rol: 'superadmin',
+      concursos_asignados: [],
+      activo: true
+    };
+  }, [sessionUser, operadores, usingSupabase]);
+
+  const userRole = operadorActual?.activo === false ? null : operadorActual?.rol || null;
+  const isSuperAdmin = userRole === 'superadmin';
+  const isAdminOrSuper = userRole === 'superadmin' || userRole === 'admin';
+
+  const canOperateConcurso = useCallback(
+    (concursoId) => {
+      if (!sessionUser || !operadorActual || operadorActual.activo === false) return false;
+      const target = concursosRef.current.find((c) => c.id === concursoId);
+      if (target && target.estado === 'cerrado') return false;
+      if (userRole === 'superadmin' || userRole === 'admin') return true;
+      if (userRole === 'operador') {
+        const assigned = operadorActual.concursos_asignados || [];
+        return assigned.includes(concursoId);
+      }
+      return false;
+    },
+    [sessionUser, operadorActual, userRole]
+  );
+
+  // Cambiar concurso activo por ID
+  const setActiveConcursoId = useCallback(
+    async (newId) => {
+      if (!newId) return;
+      setActiveConcursoIdState(newId);
+      try {
+        localStorage.setItem(CONCURSO_ID_STORAGE_KEY, newId);
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSO_ID_SWITCH',
+            payload: { activeConcursoId: newId }
+          });
+        }
+      } catch (e) {
+        console.warn('Error al guardar concurso activo:', e);
+      }
+
+      if (usingSupabase && supabase) {
+        try {
+          await supabase
+            .from('concurso_config')
+            .upsert(
+              { key: 'active_concurso_id', value: newId, updated_at: new Date().toISOString() },
+              { onConflict: 'key' }
+            );
+        } catch (e) {
+          console.warn('No se pudo sincronizar active_concurso_id en Supabase:', e);
+        }
+      }
+    },
+    [usingSupabase]
+  );
+
+  // Cambiar etapa operativa dentro del concurso activo
+  const setActiveEtapa = useCallback(
+    async (etapaId, concursoIdOverride = null) => {
+      const targetId = concursoIdOverride || resolvedActiveConcursoId;
+      if (!targetId || !etapaId) return;
+
+      const updatedConcursos = concursosRef.current.map((c) =>
+        c.id === targetId ? { ...c, etapa_activa: etapaId } : c
+      );
+      setConcursos(updatedConcursos);
+
+      if (!usingSupabase) {
+        try {
+          localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updatedConcursos));
+          if (broadcastRef.current) {
+            broadcastRef.current.postMessage({
+              type: 'CONCURSOS_UPDATE',
+              payload: { concursos: updatedConcursos }
+            });
+          }
+        } catch {
+          // Ignorar
+        }
+      } else if (supabase) {
+        try {
+          await supabase
+            .from('concursos')
+            .update({ etapa_activa: etapaId })
+            .eq('id', targetId);
+        } catch (e) {
+          console.warn('No se pudo actualizar etapa_activa en Supabase:', e);
+        }
+      }
+    },
+    [resolvedActiveConcursoId, usingSupabase]
+  );
+
+  // Setter compatible con llamadas legacy ('traslado' | 'ingreso' | UUID)
+  const setActiveConcurso = useCallback(
+    async (valueOrId) => {
+      const byId = concursosRef.current.find((c) => c.id === valueOrId);
+      if (byId) {
+        return setActiveConcursoId(byId.id);
+      }
+      // Si coincide con una etapa del concurso activo, cambiar de etapa
+      if (etapasActivas.some((e) => e.id === valueOrId)) {
+        return setActiveEtapa(valueOrId);
+      }
+      const normalized = normalizeTipoId(valueOrId);
+      const byTipo =
+        concursosRef.current.find((c) => c.tipo_id === normalized && c.estado === 'activo') ||
+        concursosRef.current.find((c) => c.tipo_id === normalized);
+      if (byTipo) {
+        return setActiveConcursoId(byTipo.id);
+      }
+    },
+    [setActiveConcursoId, etapasActivas, setActiveEtapa]
+  );
+
+  // BroadcastChannel local
   useEffect(() => {
     try {
       broadcastRef.current = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
       broadcastRef.current.onmessage = (event) => {
-        const { type, payload } = event.data;
+        const { type, payload } = event.data || {};
         if (type === 'CARGOS_UPDATE') {
-          setCargos(payload.cargos);
+          setAllCargos(payload.cargos);
           setLastUpdatedId(payload.updatedId);
           setLastUpdateNotice(payload.notice);
         } else if (type === 'CARGOS_BATCH') {
-          setCargos(payload.cargos);
-        } else if (type === 'CONCURSO_SWITCH') {
-          if (payload?.activeConcurso) {
-            setActiveConcursoState(payload.activeConcurso);
-          }
+          setAllCargos(payload.cargos);
+        } else if (type === 'CONCURSO_ID_SWITCH' && payload?.activeConcursoId) {
+          setActiveConcursoIdState(payload.activeConcursoId);
+        } else if (type === 'CONCURSOS_UPDATE' && payload?.concursos) {
+          setConcursos(payload.concursos);
+        } else if (type === 'ASPIRANTES_UPDATE' && payload?.aspirantes) {
+          setAspirantesAll(payload.aspirantes);
+        } else if (type === 'OPERADORES_UPDATE' && payload?.operadores) {
+          setOperadores(payload.operadores);
+        } else if (type === 'WALL_UPDATE' && Array.isArray(payload?.messages)) {
+          setWallMessages(payload.messages);
+        } else if (type === 'COORDS_UPDATE' && payload?.coords) {
+          setCustomCoords(payload.coords);
         }
       };
     } catch (e) {
@@ -172,48 +469,71 @@ export function CargosProvider({ children }) {
     };
   }, []);
 
-  // 2. Cargar cargos iniciales y suscribirse a Supabase o localStorage
+  // Carga inicial + Realtime
   useEffect(() => {
     let subscription = null;
 
     function cargarDatosLocales() {
       try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          setCargos(sortByOrden(JSON.parse(stored)));
-        } else {
-          setCargos(INITIAL_CARGOS);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_CARGOS));
+        const storedConcursos = localStorage.getItem(CONCURSOS_LOCAL_KEY);
+        const parsedConcursos = storedConcursos
+          ? JSON.parse(storedConcursos)
+          : DEFAULT_LOCAL_CONCURSOS;
+        if (!storedConcursos) {
+          localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(DEFAULT_LOCAL_CONCURSOS));
         }
+        setConcursos(parsedConcursos);
+
+        const defaultConcursoId = parsedConcursos[0]?.id || 'local-traslado-55';
+        const storedCargos = localStorage.getItem(STORAGE_KEY);
+        if (storedCargos) {
+          const parsed = JSON.parse(storedCargos).map((c) => ({
+            ...c,
+            concurso_id: c.concurso_id || defaultConcursoId
+          }));
+          setAllCargos(sortByOrden(parsed));
+        } else {
+          const seeded = INITIAL_CARGOS.map((c) => ({
+            ...c,
+            concurso_id: defaultConcursoId
+          }));
+          setAllCargos(sortByOrden(seeded));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+        }
+
+        const storedAsp = localStorage.getItem(ASPIRANTES_LOCAL_KEY);
+        if (storedAsp) setAspirantesAll(JSON.parse(storedAsp));
+
+        const storedOps = localStorage.getItem(OPERADORES_LOCAL_KEY);
+        if (storedOps) setOperadores(JSON.parse(storedOps));
+
+        const storedWall = localStorage.getItem(WALL_LOCAL_KEY);
+        if (storedWall) setWallMessages(JSON.parse(storedWall));
+
+        const storedCoords = localStorage.getItem(CUSTOM_COORDS_LOCAL_KEY);
+        if (storedCoords) setCustomCoords(JSON.parse(storedCoords));
+
         setIsRealtimeConnected(true);
       } catch (e) {
         console.warn('Acceso a localStorage:', e);
-        setCargos(INITIAL_CARGOS);
+        setConcursos(DEFAULT_LOCAL_CONCURSOS);
+        setAllCargos(INITIAL_CARGOS);
       }
     }
 
-    let allowedConcursoIds = null;
-
-    function isAllowedCargo(row) {
-      if (!row) return false;
-      if (!allowedConcursoIds) return true;
-      return !row.concurso_id || allowedConcursoIds.has(row.concurso_id);
-    }
-
-    function handleSupabaseChange(payload) {
+    function handleSupabaseCargoChange(payload) {
       const { eventType, new: newRecord, old: oldRecord } = payload;
-      const targetRecord = eventType === 'DELETE' ? oldRecord : newRecord;
-      if (targetRecord && !isAllowedCargo(targetRecord)) {
-        return;
-      }
-      setCargos((prev) => {
+      setAllCargos((prev) => {
         let updatedList;
         if (eventType === 'INSERT') {
-          updatedList = [...prev.filter(c => c.id !== newRecord.id && Number(c.orden) !== Number(newRecord.orden)), newRecord];
+          updatedList = [
+            ...prev.filter((c) => c.id !== newRecord.id),
+            newRecord
+          ];
         } else if (eventType === 'UPDATE') {
-          updatedList = prev.map(c => (c.id === newRecord.id ? newRecord : c));
+          updatedList = prev.map((c) => (c.id === newRecord.id ? newRecord : c));
         } else if (eventType === 'DELETE') {
-          updatedList = prev.filter(c => c.id !== oldRecord.id);
+          updatedList = prev.filter((c) => c.id !== oldRecord.id);
         } else {
           updatedList = prev;
         }
@@ -221,17 +541,30 @@ export function CargosProvider({ children }) {
       });
 
       if (newRecord?.id) {
+        const prevCargo = allCargosRef.current.find((c) => c.id === newRecord.id);
+        const isAdjudicacionNueva =
+          (newRecord.estado === 'asignada' || newRecord.estado === 'reservada') &&
+          (!prevCargo ||
+            prevCargo.estado === 'disponible' ||
+            prevCargo.estado === 'no_habilitada' ||
+            (prevCargo.estado === 'asignada' && newRecord.estado === 'reservada'));
+
         setLastUpdatedId(newRecord.id);
-        setLastUpdateNotice({
-          orden: newRecord.orden,
-          nombre: newRecord.nombre,
-          estado: newRecord.estado,
-          timestamp: Date.now()
-        });
+        if (isAdjudicacionNueva) {
+          setLastUpdateNotice({
+            orden: newRecord.orden,
+            nombre: newRecord.nombre,
+            estado: newRecord.estado,
+            titular_nombre: newRecord.titular_nombre || '',
+            reserva_nombre: newRecord.reserva_nombre || '',
+            concurso_id: newRecord.concurso_id,
+            timestamp: Date.now()
+          });
+        }
       }
     }
 
-    async function initCargos() {
+    async function initData() {
       setLoading(true);
       setError(null);
 
@@ -241,22 +574,28 @@ export function CargosProvider({ children }) {
           const currentUser = sessionData?.session?.user || null;
           setSessionUser(currentUser);
 
-          // Separar cargos por concurso: si existe tabla concursos (V2), excluir concursos nuevos (ej. traslado_directores / ascenso_jerarquia)
-          try {
-            const { data: concursosList } = await supabase
-              .from('concursos')
-              .select('id, tipo_id, estado, created_at')
-              .order('created_at', { ascending: true });
-            if (Array.isArray(concursosList) && concursosList.length > 0) {
-              const legacyTypes = new Set(['acto_comun', 'traslado', 'traslado_comun', 'ingreso']);
-              const legacyConcursos = concursosList.filter((c) => legacyTypes.has(c.tipo_id));
-              allowedConcursoIds = new Set(legacyConcursos.map((c) => c.id));
-            }
-          } catch {
-            // Si aún no existe la tabla concursos, mantener comportamiento V1
+          // 1. Tipos de concurso
+          const { data: tiposData } = await supabase
+            .from('tipos_concurso')
+            .select('*')
+            .eq('activo', true);
+          if (tiposData && tiposData.length > 0) {
+            setTiposConcurso(tiposData);
           }
 
-          const { data, error: sbError } = await supabase
+          // 2. Concursos
+          const { data: concursosData } = await supabase
+            .from('concursos')
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (concursosData && concursosData.length > 0) {
+            setConcursos(concursosData);
+          } else {
+            setConcursos([]);
+          }
+
+          // 3. Cargos
+          const { data: cargosData, error: sbError } = await supabase
             .from(SUPABASE_TABLE)
             .select('*')
             .order('orden', { ascending: true });
@@ -267,72 +606,63 @@ export function CargosProvider({ children }) {
             console.error('Error al consultar Supabase:', sbError);
             setError(sbError.message);
             cargarDatosLocales();
-          } else if (filteredData && filteredData.length > 0) {
-            setCargos(sortByOrden(filteredData));
-            setIsRealtimeConnected(true);
-          } else if (data && data.length > 0) {
-            // Existen cargos en BD pero pertenecen a otros concursos aún no publicados en producción
-            setCargos([]);
-            setIsRealtimeConnected(true);
-          } else if (currentUser) {
-            const seedRows = INITIAL_CARGOS.map((c) => toSupabasePayload(c));
-            const { data: insertedRows, error: insertError } = await supabase
-              .from(SUPABASE_TABLE)
-              .insert(seedRows)
-              .select();
-
-            if (!insertError && insertedRows) {
-              setCargos(sortByOrden(insertedRows));
-              setIsRealtimeConnected(true);
-            } else {
-              console.error('Error al inicializar datos en Supabase:', insertError);
-              setError(insertError?.message || null);
-              setCargos([]);
-            }
           } else {
-            setCargos([]);
+            setAllCargos(sortByOrden(cargosData || []));
             setIsRealtimeConnected(true);
           }
 
+          // 4. Config activa + Muro de comunicaciones
           try {
-            const { data: cfgData, error: cfgErr } = await supabase
+            const { data: cfgRows } = await supabase
               .from('concurso_config')
-              .select('value')
-              .eq('key', 'active_concurso')
-              .maybeSingle();
-            if (!cfgErr && (cfgData?.value === 'traslado' || cfgData?.value === 'ingreso')) {
-              setHasRemoteConcursoConfig(true);
-              setActiveConcursoState(cfgData.value);
-              localStorage.setItem(CONCURSO_STORAGE_KEY, cfgData.value);
-            }
-          } catch {
-            // Si aún no existe la tabla concurso_config o falta permiso anon, continuar con inferencia desde cargos
-          }
-
-          subscription = supabase
-            .channel('cargos-realtime')
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: SUPABASE_TABLE },
-              (payload) => {
-                handleSupabaseChange(payload);
-              }
-            )
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: 'concurso_config' },
-              (payload) => {
-                const nextVal = payload.new?.value;
-                if (payload.new?.key === 'active_concurso' && (nextVal === 'traslado' || nextVal === 'ingreso')) {
-                  setHasRemoteConcursoConfig(true);
-                  setActiveConcursoState(nextVal);
+              .select('key, value')
+              .in('key', ['active_concurso_id', 'admin_wall_messages', 'custom_biblioteca_coords']);
+            if (cfgRows) {
+              for (const row of cfgRows) {
+                if (row.key === 'active_concurso_id' && row.value) {
+                  setActiveConcursoIdState(row.value);
+                  localStorage.setItem(CONCURSO_ID_STORAGE_KEY, row.value);
+                } else if (row.key === 'admin_wall_messages' && row.value) {
                   try {
-                    localStorage.setItem(CONCURSO_STORAGE_KEY, nextVal);
+                    const parsedWall = JSON.parse(row.value);
+                    if (Array.isArray(parsedWall)) setWallMessages(parsedWall);
                   } catch {
-                    // Ignorar
+                    // Ignorar JSON inválido
+                  }
+                } else if (row.key === 'custom_biblioteca_coords' && row.value) {
+                  try {
+                    const parsedCoords = JSON.parse(row.value);
+                    if (parsedCoords && typeof parsedCoords === 'object') {
+                      setCustomCoords(parsedCoords);
+                      localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, row.value);
+                    }
+                  } catch {
+                    // Ignorar JSON inválido
                   }
                 }
               }
+            }
+          } catch {
+            // Ignorar si no existe
+          }
+
+          // 5. Operadores y Aspirantes (si está autenticado)
+          if (currentUser) {
+            const [{ data: opsData }, { data: aspData }] = await Promise.all([
+              supabase.from('operadores').select('*').order('created_at', { ascending: true }),
+              supabase.from('aspirantes').select('*').order('apellido_nombres', { ascending: true })
+            ]);
+            if (opsData) setOperadores(opsData);
+            if (aspData) setAspirantesAll(aspData);
+          }
+
+          // 6. Realtime (solo adjudicaciones: UPDATE sobre cargos)
+          subscription = supabase
+            .channel('concursor-v2-realtime')
+            .on(
+              'postgres_changes',
+              { event: 'UPDATE', schema: 'public', table: SUPABASE_TABLE },
+              handleSupabaseCargoChange
             )
             .subscribe((status) => {
               setIsRealtimeConnected(status === 'SUBSCRIBED');
@@ -349,11 +679,23 @@ export function CargosProvider({ children }) {
       setLoading(false);
     }
 
-    initCargos();
+    initData();
 
     if (usingSupabase && supabase) {
-      const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-        setSessionUser(session?.user || null);
+      const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
+        const user = session?.user || null;
+        setSessionUser(user);
+        if (user) {
+          const [{ data: opsData }, { data: aspData }] = await Promise.all([
+            supabase.from('operadores').select('*').order('created_at', { ascending: true }),
+            supabase.from('aspirantes').select('*').order('apellido_nombres', { ascending: true })
+          ]);
+          if (opsData) setOperadores(opsData);
+          if (aspData) setAspirantesAll(aspData);
+        } else {
+          setOperadores([]);
+          setAspirantesAll([]);
+        }
       });
 
       return () => {
@@ -363,250 +705,334 @@ export function CargosProvider({ children }) {
     }
   }, [usingSupabase]);
 
-  // Guardar local y emitir broadcast
-  const persistirLocal = (nuevosCargos, updatedCargoId = null, notice = null) => {
+  // Helper para obtener cargos de un concurso dado.
+  // NOTA: El fallback "cargos sin concurso_id van al primer concurso" fue eliminado
+  // porque mezclaba datos demo con cargos reales de otros concursos.
+  // Si un concurso no tiene cargos importados aún, devuelve [] limpio.
+  const getCargosByConcurso = useCallback(
+    (concursoId) => {
+      if (!concursoId) return allCargos;
+      return allCargos.filter((c) => c.concurso_id === concursoId);
+    },
+    [allCargos]
+  );
+
+  // Cargos del concurso activo actual
+  const cargos = useMemo(
+    () => getCargosByConcurso(resolvedActiveConcursoId),
+    [getCargosByConcurso, resolvedActiveConcursoId]
+  );
+
+  // Helper estricto: aspirantes de un concurso específico (y etapa si corresponde)
+  const getAspirantesByConcurso = useCallback(
+    (concursoId, etapa = null) => {
+      if (!concursoId) return [];
+      return aspirantesAll.filter(
+        (a) =>
+          a.concurso_id === concursoId &&
+          (!a.etapa || !etapa || a.etapa === etapa)
+      );
+    },
+    [aspirantesAll]
+  );
+
+  // Aspirantes del concurso activo actual (filtrados por etapa si tienen etapa asignada)
+  const aspirantes = useMemo(
+    () => getAspirantesByConcurso(resolvedActiveConcursoId, activeEtapa),
+    [getAspirantesByConcurso, resolvedActiveConcursoId, activeEtapa]
+  );
+
+  const getStatsForConcurso = useCallback(
+    (concursoId, tipoId) => {
+      const list = getCargosByConcurso(concursoId);
+      return computeConcursoStats(list, tipoId);
+    },
+    [getCargosByConcurso]
+  );
+
+  const stats = useMemo(
+    () => computeConcursoStats(cargos, activeTipoId),
+    [cargos, activeTipoId]
+  );
+
+  // Persistencia local
+  const persistirLocalCargos = (nuevosCargos, updatedCargoId = null, notice = null) => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nuevosCargos));
       if (broadcastRef.current) {
         broadcastRef.current.postMessage({
           type: 'CARGOS_UPDATE',
-          payload: {
-            cargos: nuevosCargos,
-            updatedId: updatedCargoId,
-            notice
-          }
+          payload: { cargos: nuevosCargos, updatedId: updatedCargoId, notice }
         });
       }
     } catch (e) {
-      console.warn('Error localStorage:', e);
+      console.warn('Error localStorage cargos:', e);
     }
   };
 
-  const logHistorialSupabase = useCallback(async (previousState, savedRow) => {
-    if (!usingSupabase || !supabase || !savedRow?.id || !UUID_REGEX.test(savedRow.id)) return;
-    try {
-      await supabase.from('historial_cambios').insert({
-        cargo_id: savedRow.id,
-        orden: savedRow.orden,
-        estado_anterior: previousState.estado,
-        estado_nuevo: savedRow.estado,
-        datos_anteriores: previousState,
-        datos_nuevos: savedRow,
-        usuario: sessionUser?.email || 'admin'
-      });
-    } catch (err) {
-      console.warn('Aviso al registrar historial:', err);
-    }
-  }, [usingSupabase, sessionUser]);
-
-  const updateCargo = useCallback(async (cargoId, updateData, options = {}) => {
-    const current = cargosRef.current.find(c => c.id === cargoId);
-    if (!current) return false;
-
-    const previousState = { ...current };
-    const previousOrden = Number(previousState.orden);
-    const targetOrden = updateData.orden !== undefined ? Number(updateData.orden) : previousOrden;
-
-    if (!Number.isInteger(targetOrden) || targetOrden < 1) {
-      setError('El número de orden debe ser un entero mayor o igual a 1.');
-      return false;
-    }
-
-    const ordenChanged = targetOrden !== previousOrden;
-    const conflictingCargo = ordenChanged
-      ? cargosRef.current.find(c => c.id !== cargoId && Number(c.orden) === targetOrden)
-      : null;
-
-    if (conflictingCargo && !options.swapOrdenWithConflict) {
-      setError(`El N° de orden ${targetOrden} ya está asignado a "${conflictingCargo.nombre}". Activá el intercambio para reasignarlo.`);
-      return false;
-    }
-
-    // Determinar concurso_asignacion según la regla:
-    // Si pasa a asignada o reservada y no se especificó concurso, hereda el activeConcurso.
-    // Si pasa a disponible, se borra el concurso_asignacion.
-    let targetConcurso = updateData.concurso_asignacion !== undefined
-      ? updateData.concurso_asignacion
-      : previousState.concurso_asignacion;
-
-    const targetEstado = updateData.estado !== undefined ? updateData.estado : previousState.estado;
-
-    if (targetEstado === 'disponible') {
-      targetConcurso = null;
-    } else if ((targetEstado === 'asignada' || targetEstado === 'reservada') && !targetConcurso) {
-      targetConcurso = activeConcurso;
-    }
-
-    // Regla estricta de la Ley: en Traslado Definitivo NO se admiten reservas.
-    // Un cargo asignado en Traslado Definitivo queda expresamente excluido de reservas posteriores.
-    if (targetEstado === 'reservada' && targetConcurso === 'traslado') {
-      console.warn('Los cargos asignados en Concurso de Traslado no admiten reservas.');
-      return false;
-    }
-
-    const nowIso = new Date().toISOString();
-    const updatedBy = sessionUser?.email || previousState.updated_by || '';
-
-    const mergedCargo = {
-      ...previousState,
-      ...updateData,
-      orden: targetOrden,
-      concurso_asignacion: targetConcurso,
-      updated_at: nowIso,
-      updated_by: updatedBy
-    };
-
-    const swappedConflictCargo = conflictingCargo
-      ? {
-          ...conflictingCargo,
-          orden: previousOrden,
-          updated_at: nowIso,
-          updated_by: updatedBy
-        }
-      : null;
-
-    const undoItem = {
-      id: `undo-${Date.now()}`,
-      cargoId,
-      orden: targetOrden,
-      cargoNombre: previousState.nombre,
-      previousData: previousState,
-      newData: mergedCargo,
-      timestamp: Date.now(),
-      description: ordenChanged
-        ? `Orden ${previousOrden} ➔ ${targetOrden} (${mergedCargo.nombre})`
-        : `Orden ${targetOrden}: ${previousState.estado} ➔ ${mergedCargo.estado}`
-    };
-
-    const newUndoStack = [undoItem, ...undoStack.slice(0, 49)];
-    setUndoStack(newUndoStack);
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(newUndoStack));
-    } catch {
-      // Ignorar error de cuota
-    }
-
-    setCargos((prev) => {
-      const updated = sortByOrden(
-        prev.map(c => {
-          if (c.id === cargoId) return mergedCargo;
-          if (swappedConflictCargo && c.id === swappedConflictCargo.id) return swappedConflictCargo;
-          return c;
-        })
-      );
-      if (!usingSupabase) {
-        persistirLocal(updated, cargoId, {
-          orden: targetOrden,
-          nombre: mergedCargo.nombre,
-          estado: mergedCargo.estado,
-          timestamp: Date.now()
-        });
-      }
-      return updated;
-    });
-
-    setLastUpdatedId(cargoId);
-    setLastUpdateNotice({
-      orden: targetOrden,
-      nombre: mergedCargo.nombre,
-      estado: mergedCargo.estado,
-      timestamp: Date.now()
-    });
-
-    if (usingSupabase && supabase) {
+  const logHistorialSupabase = useCallback(
+    async (previousState, savedRow) => {
+      if (!usingSupabase || !supabase || !savedRow?.id || !UUID_REGEX.test(savedRow.id)) return;
       try {
-        if (swappedConflictCargo) {
-          // Intercambio en 3 pasos para respetar el constraint UNIQUE(orden) en Supabase
-          const tempOrden = -Math.abs(Math.floor(Date.now() % 100000000) + previousOrden);
+        await supabase.from('historial_cambios').insert({
+          cargo_id: savedRow.id,
+          concurso_id: savedRow.concurso_id || null,
+          orden: savedRow.orden,
+          estado_anterior: previousState.estado,
+          estado_nuevo: savedRow.estado,
+          datos_anteriores: previousState,
+          datos_nuevos: savedRow,
+          usuario: sessionUser?.email || 'admin'
+        });
+      } catch (err) {
+        console.warn('Aviso al registrar historial:', err);
+      }
+    },
+    [usingSupabase, sessionUser]
+  );
 
-          const { error: step1Err } = await supabase
-            .from(SUPABASE_TABLE)
-            .update({ orden: tempOrden })
-            .eq('id', cargoId);
+  // Actualizar cargo
+  const updateCargo = useCallback(
+    async (cargoId, updateData, options = {}) => {
+      const current = allCargosRef.current.find((c) => c.id === cargoId);
+      if (!current) return false;
 
-          if (step1Err) throw step1Err;
+      const targetConcursoId = current.concurso_id || resolvedActiveConcursoId;
+      const concursoObj = concursosRef.current.find((c) => c.id === targetConcursoId);
+      if (concursoObj?.estado === 'cerrado') {
+        setError('Este concurso está cerrado. No se permiten modificaciones.');
+        return false;
+      }
 
-          const { data: savedConflictRow, error: step2Err } = await supabase
-            .from(SUPABASE_TABLE)
-            .update({ orden: previousOrden, updated_at: nowIso, updated_by: updatedBy })
-            .eq('id', swappedConflictCargo.id)
-            .select()
-            .single();
+      const previousState = { ...current };
+      const previousOrden = Number(previousState.orden);
+      const targetOrden = updateData.orden !== undefined ? Number(updateData.orden) : previousOrden;
 
-          if (step2Err) {
-            await supabase.from(SUPABASE_TABLE).update({ orden: previousOrden }).eq('id', cargoId);
-            throw step2Err;
+      if (!Number.isInteger(targetOrden) || targetOrden < 1) {
+        setError('El número de orden debe ser un entero mayor o igual a 1.');
+        return false;
+      }
+
+      const ordenChanged = targetOrden !== previousOrden;
+      const conflictingCargo = ordenChanged
+        ? allCargosRef.current.find(
+            (c) =>
+              c.id !== cargoId &&
+              (c.concurso_id || resolvedActiveConcursoId) === targetConcursoId &&
+              Number(c.orden) === targetOrden
+          )
+        : null;
+
+      if (conflictingCargo && !options.swapOrdenWithConflict) {
+        setError(
+          `El N° de orden ${targetOrden} ya está asignado a "${conflictingCargo.nombre}". Activá el intercambio para reasignarlo.`
+        );
+        return false;
+      }
+
+      let targetConcursoAsignacion =
+        updateData.concurso_asignacion !== undefined
+          ? updateData.concurso_asignacion
+          : previousState.concurso_asignacion;
+
+      const targetEstado = updateData.estado !== undefined ? updateData.estado : previousState.estado;
+
+      if (targetEstado === 'disponible') {
+        targetConcursoAsignacion = null;
+      } else if ((targetEstado === 'asignada' || targetEstado === 'reservada') && !targetConcursoAsignacion) {
+        targetConcursoAsignacion = activeEtapa;
+      }
+
+      // Validar reservas según la etapa de asignación del cargo
+      const etapaMeta = getEtapaMeta(targetConcursoAsignacion || activeEtapa);
+      if (targetEstado === 'reservada' && !etapaMeta.permiteReservas) {
+        setError(`La etapa "${etapaMeta.label}" no admite reservas.`);
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedBy = sessionUser?.email || previousState.updated_by || '';
+
+      const mergedCargo = {
+        ...previousState,
+        ...updateData,
+        orden: targetOrden,
+        concurso_id: targetConcursoId || previousState.concurso_id || null,
+        concurso_asignacion: targetConcursoAsignacion,
+        updated_at: nowIso,
+        updated_by: updatedBy
+      };
+
+      const swappedConflictCargo = conflictingCargo
+        ? {
+            ...conflictingCargo,
+            orden: previousOrden,
+            updated_at: nowIso,
+            updated_by: updatedBy
           }
+        : null;
 
-          const dbPayload = toSupabasePayload(mergedCargo);
-          const { data: savedRow, error: step3Err } = await supabase
-            .from(SUPABASE_TABLE)
-            .update(dbPayload)
-            .eq('id', cargoId)
-            .select()
-            .single();
+      const undoItem = {
+        id: `undo-${Date.now()}`,
+        cargoId,
+        concursoId: targetConcursoId,
+        orden: targetOrden,
+        cargoNombre: previousState.nombre,
+        previousData: previousState,
+        newData: mergedCargo,
+        timestamp: Date.now(),
+        description: ordenChanged
+          ? `Orden ${previousOrden} ➔ ${targetOrden} (${mergedCargo.nombre})`
+          : `Orden ${targetOrden}: ${previousState.estado} ➔ ${mergedCargo.estado}`
+      };
 
-          if (step3Err) throw step3Err;
+      const newUndoStack = [undoItem, ...undoStack.slice(0, 49)];
+      setUndoStack(newUndoStack);
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(newUndoStack));
+      } catch {
+        // Ignorar
+      }
 
-          setCargos((prev) =>
+      const { silent = false } = options;
+      const shouldNotify =
+        !silent &&
+        (mergedCargo.estado === 'asignada' || mergedCargo.estado === 'reservada');
+
+      const noticePayload = shouldNotify
+        ? {
+            orden: targetOrden,
+            nombre: mergedCargo.nombre,
+            estado: mergedCargo.estado,
+            titular_nombre: mergedCargo.titular_nombre || '',
+            reserva_nombre: mergedCargo.reserva_nombre || '',
+            concurso_id: targetConcursoId,
+            timestamp: Date.now()
+          }
+        : null;
+
+      setAllCargos((prev) => {
+        const updated = sortByOrden(
+          prev.map((c) => {
+            if (c.id === cargoId) return mergedCargo;
+            if (swappedConflictCargo && c.id === swappedConflictCargo.id) return swappedConflictCargo;
+            return c;
+          })
+        );
+        if (!usingSupabase) {
+          persistirLocalCargos(updated, cargoId, noticePayload);
+        }
+        return updated;
+      });
+
+      setLastUpdatedId(cargoId);
+      if (noticePayload) {
+        setLastUpdateNotice(noticePayload);
+      }
+
+      if (usingSupabase && supabase) {
+        try {
+          if (swappedConflictCargo) {
+            const tempOrden = -Math.abs(Math.floor(Date.now() % 100000000) + previousOrden);
+            const { error: step1Err } = await supabase
+              .from(SUPABASE_TABLE)
+              .update({ orden: tempOrden })
+              .eq('id', cargoId);
+            if (step1Err) throw step1Err;
+
+            const { data: savedConflictRow, error: step2Err } = await supabase
+              .from(SUPABASE_TABLE)
+              .update({ orden: previousOrden, updated_at: nowIso, updated_by: updatedBy })
+              .eq('id', swappedConflictCargo.id)
+              .select()
+              .single();
+            if (step2Err) {
+              await supabase.from(SUPABASE_TABLE).update({ orden: previousOrden }).eq('id', cargoId);
+              throw step2Err;
+            }
+
+            const dbPayload = toSupabasePayload(mergedCargo);
+            const { data: savedRow, error: step3Err } = await supabase
+              .from(SUPABASE_TABLE)
+              .update(dbPayload)
+              .eq('id', cargoId)
+              .select()
+              .single();
+            if (step3Err) throw step3Err;
+
+            setAllCargos((prev) =>
+              sortByOrden(
+                prev.map((c) => {
+                  if (savedRow && c.id === cargoId) return savedRow;
+                  if (savedConflictRow && c.id === swappedConflictCargo.id) return savedConflictRow;
+                  return c;
+                })
+              )
+            );
+            if (savedRow) {
+              setLastUpdatedId(savedRow.id);
+              await logHistorialSupabase(previousState, savedRow);
+            }
+          } else {
+            const dbPayload = toSupabasePayload(mergedCargo);
+            const query = supabase.from(SUPABASE_TABLE).update(dbPayload);
+            const { data: savedRow, error: sbErr } = await (
+              UUID_REGEX.test(String(cargoId))
+                ? query.eq('id', cargoId)
+                : query.eq('orden', previousOrden)
+            )
+              .select()
+              .single();
+
+            if (sbErr) {
+              console.error('Error al actualizar cargo en Supabase:', sbErr);
+              setError(sbErr.message);
+              setAllCargos((prev) =>
+                sortByOrden(prev.map((c) => (c.id === cargoId ? previousState : c)))
+              );
+              return false;
+            }
+
+            if (savedRow) {
+              setAllCargos((prev) =>
+                sortByOrden(prev.map((c) => (c.id === cargoId || c.id === savedRow.id ? savedRow : c)))
+              );
+              setLastUpdatedId(savedRow.id);
+              await logHistorialSupabase(previousState, savedRow);
+            }
+          }
+        } catch (err) {
+          console.error('Fallo de red Supabase:', err);
+          setError(err.message);
+          setAllCargos((prev) =>
             sortByOrden(
-              prev.map(c => {
-                if (savedRow && c.id === cargoId) return savedRow;
-                if (savedConflictRow && c.id === swappedConflictCargo.id) return savedConflictRow;
+              prev.map((c) => {
+                if (c.id === cargoId) return previousState;
+                if (conflictingCargo && c.id === conflictingCargo.id) return conflictingCargo;
                 return c;
               })
             )
           );
-          if (savedRow) {
-            setLastUpdatedId(savedRow.id);
-            await logHistorialSupabase(previousState, savedRow);
-          }
-        } else {
-          const dbPayload = toSupabasePayload(mergedCargo);
-          const query = supabase.from(SUPABASE_TABLE).update(dbPayload);
-          const { data: savedRow, error: sbErr } = await (
-            UUID_REGEX.test(String(cargoId))
-              ? query.eq('id', cargoId)
-              : query.eq('orden', previousOrden)
-          )
-            .select()
-            .single();
-
-          if (sbErr) {
-            console.error('Error al actualizar cargo en Supabase:', sbErr);
-            setError(sbErr.message);
-            setCargos((prev) => sortByOrden(prev.map(c => c.id === cargoId ? previousState : c)));
-            return false;
-          }
-
-          if (savedRow) {
-            setCargos((prev) => sortByOrden(prev.map(c => (c.id === cargoId || c.id === savedRow.id) ? savedRow : c)));
-            setLastUpdatedId(savedRow.id);
-            await logHistorialSupabase(previousState, savedRow);
-          }
+          return false;
         }
-      } catch (err) {
-        console.error('Fallo de red Supabase:', err);
-        setError(err.message);
-        setCargos((prev) =>
-          sortByOrden(
-            prev.map(c => {
-              if (c.id === cargoId) return previousState;
-              if (conflictingCargo && c.id === conflictingCargo.id) return conflictingCargo;
-              return c;
-            })
-          )
-        );
-        return false;
       }
-    }
 
-    return true;
-  }, [undoStack, usingSupabase, sessionUser, logHistorialSupabase, activeConcurso]);
+      return true;
+    },
+    [
+      undoStack,
+      usingSupabase,
+      sessionUser,
+      logHistorialSupabase,
+      resolvedActiveConcursoId,
+      activeTipoId,
+      activeConcursoLegacy,
+      tiposConcurso
+    ]
+  );
 
   const undoLastAction = useCallback(async () => {
     if (undoStack.length === 0) return false;
-
     const [lastAction, ...remainingStack] = undoStack;
     const { cargoId, previousData, orden } = lastAction;
 
@@ -614,13 +1040,17 @@ export function CargosProvider({ children }) {
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(remainingStack));
     } catch {
-      // Ignorar error de cuota
+      // Ignorar
     }
 
-    setCargos((prev) => {
-      const restored = prev.map(c => (c.id === cargoId || Number(c.orden) === Number(orden)) ? previousData : c);
+    setAllCargos((prev) => {
+      const restored = prev.map((c) =>
+        c.id === cargoId || (Number(c.orden) === Number(orden) && c.concurso_id === previousData.concurso_id)
+          ? previousData
+          : c
+      );
       if (!usingSupabase) {
-        persistirLocal(restored, cargoId, {
+        persistirLocalCargos(restored, cargoId, {
           orden,
           nombre: previousData.nombre,
           estado: previousData.estado,
@@ -656,11 +1086,10 @@ export function CargosProvider({ children }) {
           .select()
           .single();
 
-        if (sbErr) {
-          console.error('Error revertir Supabase:', sbErr);
-          setError(sbErr.message);
-        } else if (savedRow) {
-          setCargos((prev) => prev.map(c => (c.id === cargoId || Number(c.orden) === Number(savedRow.orden)) ? savedRow : c));
+        if (!sbErr && savedRow) {
+          setAllCargos((prev) =>
+            prev.map((c) => (c.id === cargoId || c.id === savedRow.id ? savedRow : c))
+          );
           setLastUpdatedId(savedRow.id);
         }
       } catch (err) {
@@ -672,46 +1101,521 @@ export function CargosProvider({ children }) {
     return lastAction;
   }, [undoStack, usingSupabase, sessionUser]);
 
-  const batchSaveCargos = useCallback(async (newCargosList) => {
-    const sortedLocal = sortByOrden(newCargosList);
-
-    if (usingSupabase && supabase) {
-      try {
-        const dbRows = sortedLocal.map((c) =>
-          toSupabasePayload({
-            ...c,
-            updated_at: new Date().toISOString(),
-            updated_by: sessionUser?.email || c.updated_by || ''
-          })
-        );
-
-        const { data: savedRows, error: sbErr } = await supabase
-          .from(SUPABASE_TABLE)
-          .upsert(dbRows, { onConflict: 'orden' })
-          .select();
-
-        if (sbErr) {
-          console.error('Fallo batch Supabase:', sbErr);
-          setError(sbErr.message);
-          return false;
-        }
-
-        if (savedRows) {
-          const ordered = sortByOrden(savedRows);
-          setCargos(ordered);
-        }
-      } catch (err) {
-        console.error('Fallo batch Supabase:', err);
-        setError(err.message);
+  // Guardar lote de cargos para un concurso específico.
+  // mode 'replace' (default): reemplaza TODOS los cargos existentes del concurso destino.
+  // mode 'merge': acumula sobre los existentes (útil para agregar cargos sueltos).
+  const batchSaveCargos = useCallback(
+    async (newCargosList, targetConcursoId = null, { mode = 'replace' } = {}) => {
+      const concursoDestId = targetConcursoId || resolvedActiveConcursoId;
+      const concursoObj = concursosRef.current.find((c) => c.id === concursoDestId);
+      if (concursoObj?.estado === 'cerrado') {
+        setError('No se pueden cargar cargos en un concurso cerrado.');
         return false;
       }
-    } else {
-      setCargos(sortedLocal);
-      persistirLocal(sortedLocal);
-    }
 
-    return true;
-  }, [usingSupabase, sessionUser]);
+      const withConcurso = sortByOrden(
+        newCargosList.map((c) => ({
+          ...c,
+          concurso_id: concursoDestId || c.concurso_id || null,
+          updated_at: new Date().toISOString(),
+          updated_by: sessionUser?.email || c.updated_by || ''
+        }))
+      );
+
+      if (usingSupabase && supabase) {
+        try {
+          if (mode === 'replace') {
+            // Eliminar cargos previos del concurso en Supabase antes de insertar
+            const { error: delErr } = await supabase
+              .from(SUPABASE_TABLE)
+              .delete()
+              .eq('concurso_id', concursoDestId);
+            if (delErr) {
+              console.warn('No se pudo limpiar cargos previos en Supabase:', delErr);
+            } else {
+              setAllCargos((prev) => prev.filter((c) => c.concurso_id !== concursoDestId));
+            }
+          }
+          const dbRows = withConcurso.map((c) => toSupabasePayload(c));
+          const { data: savedRows, error: sbErr } = await supabase
+            .from(SUPABASE_TABLE)
+            .insert(dbRows)
+            .select();
+
+          if (sbErr) {
+            console.error('Fallo batch Supabase:', sbErr);
+            setError(
+              sbErr.message.includes('cargos_orden_key')
+                ? 'Conflicto de N° de orden global en Supabase. Ejecutá supabase/migration_v2_orden_unique.sql para permitir numeración independiente por concurso.'
+                : sbErr.message
+            );
+            return false;
+          }
+
+          if (savedRows) {
+            setAllCargos((prev) => sortByOrden([...prev, ...savedRows]));
+          }
+        } catch (err) {
+          console.error('Fallo batch Supabase:', err);
+          setError(err.message);
+          return false;
+        }
+      } else {
+        setAllCargos((prev) => {
+          // En modo 'replace' eliminamos todos los cargos previos del concurso destino
+          // (incluye los que tengan concurso_id null que hayan sido heredados por ese id)
+          const others = prev.filter((c) => c.concurso_id !== concursoDestId);
+          const merged = sortByOrden([...others, ...withConcurso]);
+          persistirLocalCargos(merged);
+          return merged;
+        });
+      }
+
+      return true;
+    },
+    [usingSupabase, sessionUser, resolvedActiveConcursoId]
+  );
+
+  // Crear nuevo concurso
+  const createConcurso = useCallback(
+    async ({ tipo_id, titulo, anio, estado = 'activo', descripcion = '' }) => {
+      const cleanTitulo = (titulo || '').trim();
+      if (!cleanTitulo) throw new Error('El título del concurso es obligatorio');
+      const primeraEtapa = getEtapasForTipo(tipo_id)[0]?.id || null;
+
+      if (usingSupabase && supabase) {
+        const { data, error: insErr } = await supabase
+          .from('concursos')
+          .insert({
+            tipo_id,
+            titulo: cleanTitulo,
+            anio: Number(anio) || new Date().getFullYear(),
+            estado,
+            etapa_activa: primeraEtapa,
+            descripcion: descripcion.trim(),
+            created_by: sessionUser?.email || ''
+          })
+          .select()
+          .single();
+
+        if (insErr) throw insErr;
+        setConcursos((prev) => [data, ...prev]);
+        if (estado === 'activo') {
+          await setActiveConcursoId(data.id);
+        }
+        return data;
+      } else {
+        const slugBase = cleanTitulo
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+        const newConcurso = {
+          id: `local-${Date.now()}`,
+          tipo_id,
+          titulo: cleanTitulo,
+          anio: Number(anio) || new Date().getFullYear(),
+          estado,
+          etapa_activa: primeraEtapa,
+          descripcion: descripcion.trim(),
+          slug: `${slugBase}-${anio || new Date().getFullYear()}`,
+          cerrado_at: null,
+          cerrado_by: null,
+          stats_cierre: null,
+          created_at: new Date().toISOString(),
+          created_by: sessionUser?.email || 'local'
+        };
+        const updated = [newConcurso, ...concursosRef.current];
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        if (estado === 'activo') {
+          await setActiveConcursoId(newConcurso.id);
+        }
+        return newConcurso;
+      }
+    },
+    [usingSupabase, sessionUser, setActiveConcursoId]
+  );
+
+  // Cerrar concurso (inhabilita modificaciones y guarda snapshot)
+  const cerrarConcurso = useCallback(
+    async (concursoId) => {
+      const usuario = sessionUser?.email || 'admin';
+      if (usingSupabase && supabase) {
+        const { data, error: rpcErr } = await supabase.rpc('cerrar_concurso', {
+          p_concurso_id: concursoId,
+          p_usuario: usuario
+        });
+        if (rpcErr) throw rpcErr;
+
+        // Refrescar el concurso actualizado
+        const { data: refreshed } = await supabase
+          .from('concursos')
+          .select('*')
+          .eq('id', concursoId)
+          .single();
+        if (refreshed) {
+          setConcursos((prev) => prev.map((c) => (c.id === concursoId ? refreshed : c)));
+        }
+        return data;
+      } else {
+        const list = getCargosByConcurso(concursoId);
+        const snap = computeConcursoStats(list);
+        const nowIso = new Date().toISOString();
+        const updated = concursosRef.current.map((c) =>
+          c.id === concursoId
+            ? {
+                ...c,
+                estado: 'cerrado',
+                cerrado_at: nowIso,
+                cerrado_by: usuario,
+                stats_cierre: { ...snap, cerrado_at: nowIso, cerrado_por: usuario }
+              }
+            : c
+        );
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        return { success: true, stats: snap };
+      }
+    },
+    [usingSupabase, sessionUser, getCargosByConcurso]
+  );
+
+  // Reabrir concurso cerrado (ej. por normativa modificatoria posterior al cierre)
+  const reabrirConcurso = useCallback(
+    async (concursoId) => {
+      if (!concursoId) return false;
+      if (usingSupabase && supabase) {
+        const { data: refreshed, error: updErr } = await supabase
+          .from('concursos')
+          .update({ estado: 'activo', cerrado_at: null, cerrado_by: null })
+          .eq('id', concursoId)
+          .select()
+          .single();
+        if (updErr) throw updErr;
+
+        if (refreshed) {
+          setConcursos((prev) => prev.map((c) => (c.id === concursoId ? refreshed : c)));
+        }
+        return true;
+      } else {
+        const updated = concursosRef.current.map((c) =>
+          c.id === concursoId
+            ? {
+                ...c,
+                estado: 'activo',
+                cerrado_at: null,
+                cerrado_by: null
+              }
+            : c
+        );
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        return true;
+      }
+    },
+    [usingSupabase]
+  );
+
+  // Cambiar visibilidad entre 'borrador' (oculto al público) y 'activo' (visible en portada)
+  const setEstadoConcurso = useCallback(
+    async (concursoId, nuevoEstado) => {
+      if (!concursoId || (nuevoEstado !== 'borrador' && nuevoEstado !== 'activo')) return false;
+      if (!isAdminOrSuper) {
+        throw new Error('Solo un Admin o Superadmin puede cambiar el estado del concurso.');
+      }
+      if (usingSupabase && supabase) {
+        const { data, error: updErr } = await supabase
+          .from('concursos')
+          .update({ estado: nuevoEstado })
+          .eq('id', concursoId)
+          .select()
+          .single();
+        if (updErr) throw updErr;
+        if (data) {
+          setConcursos((prev) => prev.map((c) => (c.id === concursoId ? data : c)));
+        }
+        return true;
+      } else {
+        const updated = concursosRef.current.map((c) =>
+          c.id === concursoId ? { ...c, estado: nuevoEstado } : c
+        );
+        setConcursos(updated);
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(updated));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: updated }
+          });
+        }
+        return true;
+      }
+    },
+    [usingSupabase, isAdminOrSuper]
+  );
+
+  // Eliminar concurso y TODOS sus datos asociados (solo Superadmin)
+  const deleteConcurso = useCallback(
+    async (concursoId) => {
+      if (!concursoId) return false;
+      if (!isSuperAdmin) {
+        throw new Error('Solo un Superadmin puede eliminar un concurso y sus datos.');
+      }
+
+      if (usingSupabase && supabase) {
+        // 1. Limpiar historial del concurso (best-effort)
+        await supabase.from('historial_cambios').delete().eq('concurso_id', concursoId);
+        // 2. Eliminar cargos del concurso
+        const { error: cargosErr } = await supabase
+          .from(SUPABASE_TABLE)
+          .delete()
+          .eq('concurso_id', concursoId);
+        if (cargosErr) throw cargosErr;
+        // 3. Eliminar aspirantes del concurso
+        await supabase.from('aspirantes').delete().eq('concurso_id', concursoId);
+        // 4. Eliminar el concurso
+        const { error: concErr } = await supabase
+          .from('concursos')
+          .delete()
+          .eq('id', concursoId);
+        if (concErr) throw concErr;
+      }
+
+      const remainingConcursos = concursosRef.current.filter((c) => c.id !== concursoId);
+      setConcursos(remainingConcursos);
+
+      setAllCargos((prev) => {
+        const nextCargos = prev.filter((c) => c.concurso_id !== concursoId);
+        if (!usingSupabase) {
+          persistirLocalCargos(nextCargos);
+        }
+        return nextCargos;
+      });
+
+      setAspirantesAll((prev) => {
+        const nextAsp = prev.filter((a) => a.concurso_id !== concursoId);
+        if (!usingSupabase) {
+          localStorage.setItem(ASPIRANTES_LOCAL_KEY, JSON.stringify(nextAsp));
+          if (broadcastRef.current) {
+            broadcastRef.current.postMessage({
+              type: 'ASPIRANTES_UPDATE',
+              payload: { aspirantes: nextAsp }
+            });
+          }
+        }
+        return nextAsp;
+      });
+
+      setUndoStack((prev) => {
+        const nextUndo = prev.filter((u) => u.concursoId !== concursoId);
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(nextUndo));
+        } catch {
+          // Ignorar
+        }
+        return nextUndo;
+      });
+
+      if (!usingSupabase) {
+        localStorage.setItem(CONCURSOS_LOCAL_KEY, JSON.stringify(remainingConcursos));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'CONCURSOS_UPDATE',
+            payload: { concursos: remainingConcursos }
+          });
+        }
+      }
+
+      if (resolvedActiveConcursoId === concursoId) {
+        const nextActive = remainingConcursos[0]?.id || '';
+        await setActiveConcursoId(nextActive);
+      }
+
+      return true;
+    },
+    [usingSupabase, isSuperAdmin, resolvedActiveConcursoId, setActiveConcursoId]
+  );
+
+  // Importar aspirantes (CSV/TXT) para un concurso y etapa opcional
+  const importAspirantes = useCallback(
+    async (concursoId, lista, etapa = null) => {
+      if (!concursoId || !Array.isArray(lista) || lista.length === 0) return 0;
+
+      const cleanRows = lista.map((item) => ({
+        concurso_id: concursoId,
+        etapa: etapa || null,
+        apellido_nombres: String(item.apellido_nombres || '').trim(),
+        dni: String(item.dni || '').replace(/\D/g, ''),
+        created_by: sessionUser?.email || ''
+      }));
+
+      if (usingSupabase && supabase) {
+        const { data, error: aspErr } = await supabase
+          .from('aspirantes')
+          .insert(cleanRows)
+          .select();
+        if (aspErr) throw aspErr;
+
+        if (data) {
+          setAspirantesAll((prev) => {
+            const existingKeys = new Set(data.map((d) => `${d.concurso_id}:${d.etapa || ''}:${d.dni}`));
+            const filtered = prev.filter((p) => !existingKeys.has(`${p.concurso_id}:${p.etapa || ''}:${p.dni}`));
+            return [...filtered, ...data].sort((a, b) =>
+              a.apellido_nombres.localeCompare(b.apellido_nombres)
+            );
+          });
+        }
+        return data?.length || cleanRows.length;
+      } else {
+        const withIds = cleanRows.map((r, idx) => ({
+          ...r,
+          id: `asp-${Date.now()}-${idx}`,
+          created_at: new Date().toISOString()
+        }));
+        setAspirantesAll((prev) => {
+          const newKeys = new Set(withIds.map((d) => `${d.concurso_id}:${d.etapa || ''}:${d.dni}`));
+          const kept = prev.filter((p) => !newKeys.has(`${p.concurso_id}:${p.etapa || ''}:${p.dni}`));
+          const merged = [...kept, ...withIds].sort((a, b) =>
+            a.apellido_nombres.localeCompare(b.apellido_nombres)
+          );
+          localStorage.setItem(ASPIRANTES_LOCAL_KEY, JSON.stringify(merged));
+          if (broadcastRef.current) {
+            broadcastRef.current.postMessage({
+              type: 'ASPIRANTES_UPDATE',
+              payload: { aspirantes: merged }
+            });
+          }
+          return merged;
+        });
+        return withIds.length;
+      }
+    },
+    [usingSupabase, sessionUser]
+  );
+
+  const clearAspirantes = useCallback(
+    async (concursoId) => {
+      if (!concursoId) return;
+      if (usingSupabase && supabase) {
+        const { error: delErr } = await supabase
+          .from('aspirantes')
+          .delete()
+          .eq('concurso_id', concursoId);
+        if (delErr) throw delErr;
+        setAspirantesAll((prev) => prev.filter((a) => a.concurso_id !== concursoId));
+      } else {
+        setAspirantesAll((prev) => {
+          const next = prev.filter((a) => a.concurso_id !== concursoId);
+          localStorage.setItem(ASPIRANTES_LOCAL_KEY, JSON.stringify(next));
+          return next;
+        });
+      }
+    },
+    [usingSupabase]
+  );
+
+  // Gestión de operadores (superadmin)
+  const createOperador = useCallback(
+    async ({ email, display_name, rol = 'operador', concursos_asignados = [], password = '' }) => {
+      const cleanEmail = (email || '').trim().toLowerCase();
+      if (!cleanEmail) throw new Error('El email es obligatorio');
+
+      if (usingSupabase && supabase) {
+        let userId = null;
+        if (password && password.length >= 6) {
+          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: { data: { full_name: display_name || cleanEmail } }
+          });
+          if (signUpErr) throw signUpErr;
+          userId = signUpData?.user?.id || null;
+        }
+        if (!userId) {
+          userId = crypto.randomUUID();
+        }
+
+        const { data, error: opErr } = await supabase
+          .from('operadores')
+          .insert({
+            user_id: userId,
+            email: cleanEmail,
+            display_name: (display_name || cleanEmail).trim(),
+            rol,
+            concursos_asignados,
+            activo: true,
+            created_by: sessionUser?.email || ''
+          })
+          .select()
+          .single();
+
+        if (opErr) throw opErr;
+        setOperadores((prev) => [...prev, data]);
+        return data;
+      } else {
+        const newOp = {
+          id: `op-${Date.now()}`,
+          user_id: `op-user-${Date.now()}`,
+          email: cleanEmail,
+          display_name: (display_name || cleanEmail).trim(),
+          rol,
+          concursos_asignados,
+          activo: true,
+          created_at: new Date().toISOString(),
+          created_by: sessionUser?.email || 'local'
+        };
+        setOperadores((prev) => {
+          const next = [...prev, newOp];
+          localStorage.setItem(OPERADORES_LOCAL_KEY, JSON.stringify(next));
+          return next;
+        });
+        return newOp;
+      }
+    },
+    [usingSupabase, sessionUser]
+  );
+
+  const updateOperador = useCallback(
+    async (operadorId, updates) => {
+      if (usingSupabase && supabase) {
+        const { data, error: updErr } = await supabase
+          .from('operadores')
+          .update(updates)
+          .eq('id', operadorId)
+          .select()
+          .single();
+        if (updErr) throw updErr;
+        setOperadores((prev) => prev.map((o) => (o.id === operadorId ? data : o)));
+        return data;
+      } else {
+        setOperadores((prev) => {
+          const next = prev.map((o) => (o.id === operadorId ? { ...o, ...updates } : o));
+          localStorage.setItem(OPERADORES_LOCAL_KEY, JSON.stringify(next));
+          return next;
+        });
+      }
+    },
+    [usingSupabase]
+  );
 
   const resetToOfficial = useCallback(async () => {
     setUndoStack([]);
@@ -721,49 +1625,14 @@ export function CargosProvider({ children }) {
       // Ignorar
     }
 
-    if (usingSupabase && supabase) {
-      try {
-        const { error: delErr } = await supabase.from(SUPABASE_TABLE).delete().neq('orden', -1);
-        if (delErr) {
-          console.error('Error al limpiar cargos en Supabase:', delErr);
-          setError(delErr.message);
-          return false;
-        }
-
-        const seedRows = INITIAL_CARGOS.map((c) =>
-          toSupabasePayload({
-            ...c,
-            updated_at: new Date().toISOString(),
-            updated_by: sessionUser?.email || ''
-          })
-        );
-
-        const { data: insertedRows, error: insErr } = await supabase
-          .from(SUPABASE_TABLE)
-          .insert(seedRows)
-          .select();
-
-        if (insErr) {
-          console.error('Error al reinsertar datos oficiales en Supabase:', insErr);
-          setError(insErr.message);
-          return false;
-        }
-
-        if (insertedRows) {
-          setCargos(sortByOrden(insertedRows));
-        }
-      } catch (err) {
-        console.error('Error resetear Supabase:', err);
-        setError(err.message);
-        return false;
-      }
-    } else {
-      setCargos(INITIAL_CARGOS);
-      persistirLocal(INITIAL_CARGOS);
+    if (!usingSupabase) {
+      const defaultId = concursosRef.current[0]?.id || 'local-traslado-55';
+      const seeded = INITIAL_CARGOS.map((c) => ({ ...c, concurso_id: defaultId }));
+      setAllCargos(seeded);
+      persistirLocalCargos(seeded);
     }
-
     return true;
-  }, [usingSupabase, sessionUser]);
+  }, [usingSupabase]);
 
   const loginAdmin = async (email, password) => {
     if (usingSupabase && supabase) {
@@ -776,7 +1645,15 @@ export function CargosProvider({ children }) {
       return data.user;
     } else {
       if (email && password) {
-        const mockUser = { email, id: 'admin-local-session', role: 'admin' };
+        const storedOps = JSON.parse(localStorage.getItem(OPERADORES_LOCAL_KEY) || '[]');
+        const matchedOp = storedOps.find(
+          (o) => o.email?.toLowerCase() === email.trim().toLowerCase()
+        );
+        const mockUser = {
+          email: email.trim(),
+          id: matchedOp?.user_id || 'admin-local-session',
+          role: matchedOp?.rol || 'superadmin'
+        };
         setSessionUser(mockUser);
         try {
           localStorage.setItem('concursor_admin_session', JSON.stringify(mockUser));
@@ -801,107 +1678,184 @@ export function CargosProvider({ children }) {
     }
   };
 
-  const stats = useMemo(() => {
-    const total = cargos.length;
-    let disponibles = 0;
-    let asignadas = 0;
-    let reservadas = 0;
-    let noHabilitadas = 0;
-    let asignadasTraslado = 0;
-    let asignadasIngreso = 0;
-    let reservadasIngreso = 0;
-
-    for (const c of cargos) {
-      if (c.estado === 'disponible') {
-        disponibles++;
-      } else if (c.estado === 'asignada') {
-        asignadas++;
-        if (c.concurso_asignacion === 'traslado') {
-          asignadasTraslado++;
-        } else if (c.concurso_asignacion === 'ingreso') {
-          asignadasIngreso++;
+  // Muro de comunicaciones del admin para operadores
+  const saveWallMessages = useCallback(
+    async (nextMessages) => {
+      setWallMessages(nextMessages);
+      try {
+        localStorage.setItem(WALL_LOCAL_KEY, JSON.stringify(nextMessages));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'WALL_UPDATE',
+            payload: { messages: nextMessages }
+          });
         }
-      } else if (c.estado === 'reservada') {
-        reservadas++;
-        if (c.concurso_asignacion === 'traslado') {
-          asignadasTraslado++;
-        } else {
-          asignadasIngreso++;
-          reservadasIngreso++;
-        }
-      } else if (c.estado === 'no_habilitada') {
-        noHabilitadas++;
+      } catch {
+        // Ignorar
       }
-    }
-
-    const habilitadasTotal = total - noHabilitadas;
-    // Hasta el 50% de la totalidad de los cargos disponibles se cubren en Traslado Definitivo
-    const cupoMaximoTraslado = Math.floor(habilitadasTotal * 0.5);
-    const cupoRestanteTraslado = Math.max(0, cupoMaximoTraslado - asignadasTraslado);
-    const isCupoTrasladoAlcanzado = asignadasTraslado >= cupoMaximoTraslado;
-
-    return {
-      total,
-      disponibles,
-      asignadas,
-      reservadas,
-      noHabilitadas,
-      habilitadasTotal,
-      cupoMaximoTraslado,
-      asignadasTraslado,
-      cupoRestanteTraslado,
-      isCupoTrasladoAlcanzado,
-      asignadasIngreso,
-      reservadasIngreso
-    };
-  }, [cargos]);
-
-  // Si no hay config remota accesible (ej. tabla concurso_config sin permiso anon)
-  // y el dispositivo actual no tiene selección manual de admin, inferimos el concurso activo
-  // desde el último movimiento registrado en los cargos en tiempo real.
-  const effectiveActiveConcurso = useMemo(() => {
-    if (hasRemoteConcursoConfig || hasLocalAdminOverride) {
-      return activeConcurso;
-    }
-
-    let latestTimestamp = -1;
-    let latestConcurso = null;
-    let hasAnyIngreso = false;
-
-    for (const c of cargos) {
-      if (
-        c.estado !== 'disponible' &&
-        (c.concurso_asignacion === 'traslado' || c.concurso_asignacion === 'ingreso')
-      ) {
-        if (c.concurso_asignacion === 'ingreso') {
-          hasAnyIngreso = true;
-        }
-        const ts = c.updated_at ? Date.parse(c.updated_at) : 0;
-        if (Number.isFinite(ts) && ts > latestTimestamp) {
-          latestTimestamp = ts;
-          latestConcurso = c.concurso_asignacion;
+      if (usingSupabase && supabase) {
+        try {
+          await supabase
+            .from('concurso_config')
+            .upsert(
+              {
+                key: 'admin_wall_messages',
+                value: JSON.stringify(nextMessages),
+                updated_at: new Date().toISOString()
+              },
+              { onConflict: 'key' }
+            );
+        } catch (err) {
+          console.warn('Error guardando muro en Supabase:', err);
         }
       }
-    }
+    },
+    [usingSupabase]
+  );
 
-    if (latestConcurso) return latestConcurso;
-    if (hasAnyIngreso) return 'ingreso';
-    return activeConcurso;
-  }, [activeConcurso, cargos, hasRemoteConcursoConfig, hasLocalAdminOverride]);
+  const postWallMessage = useCallback(
+    async (texto) => {
+      const clean = (texto || '').trim();
+      if (!clean) return;
+      const newMsg = {
+        id: `wall-${Date.now()}`,
+        texto: clean,
+        autor: operadorActual?.display_name || sessionUser?.email || 'Admin',
+        created_at: new Date().toISOString()
+      };
+      const next = [newMsg, ...wallMessages].slice(0, 30);
+      await saveWallMessages(next);
+    },
+    [wallMessages, operadorActual, sessionUser, saveWallMessages]
+  );
+
+  const deleteWallMessage = useCallback(
+    async (id) => {
+      const next = wallMessages.filter((m) => m.id !== id);
+      await saveWallMessages(next);
+    },
+    [wallMessages, saveWallMessages]
+  );
+
+  const persistCustomCoords = useCallback(
+    async (nextMap) => {
+      setCustomCoords(nextMap);
+      try {
+        localStorage.setItem(CUSTOM_COORDS_LOCAL_KEY, JSON.stringify(nextMap));
+        if (broadcastRef.current) {
+          broadcastRef.current.postMessage({
+            type: 'COORDS_UPDATE',
+            payload: { coords: nextMap }
+          });
+        }
+      } catch {
+        // Ignorar
+      }
+      if (usingSupabase && supabase) {
+        const { error: cfgErr } = await supabase
+          .from('concurso_config')
+          .upsert(
+            {
+              key: 'custom_biblioteca_coords',
+              value: JSON.stringify(nextMap),
+              updated_at: new Date().toISOString()
+            },
+            { onConflict: 'key' }
+          );
+        if (cfgErr) throw cfgErr;
+      }
+    },
+    [usingSupabase]
+  );
+
+  const saveCustomCoord = useCallback(
+    async (coordKey, { lat, lng, direccion = '' }) => {
+      if (!coordKey) return;
+      const parsedLat = Number(lat);
+      const parsedLng = Number(lng);
+      if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+        throw new Error('Latitud o longitud inválida.');
+      }
+      const nextMap = {
+        ...customCoords,
+        [coordKey]: {
+          lat: parsedLat,
+          lng: parsedLng,
+          direccion: String(direccion || '').trim(),
+          updated_at: new Date().toISOString(),
+          updated_by: sessionUser?.email || ''
+        }
+      };
+      await persistCustomCoords(nextMap);
+    },
+    [customCoords, sessionUser, persistCustomCoords]
+  );
+
+  const removeCustomCoord = useCallback(
+    async (coordKey) => {
+      if (!coordKey || !customCoords[coordKey]) return;
+      const nextMap = { ...customCoords };
+      delete nextMap[coordKey];
+      await persistCustomCoords(nextMap);
+    },
+    [customCoords, persistCustomCoords]
+  );
 
   const value = {
+    // Tipos y concursos
+    tiposConcurso,
+    concursos,
+    activeConcursoId: resolvedActiveConcursoId,
+    setActiveConcursoId,
+    activeConcursoObj,
+    etapasActivas,
+    activeEtapa,
+    setActiveEtapa,
+    reglasActivas,
+    // Compatibilidad legacy
+    activeConcurso: activeConcursoLegacy,
+    setActiveConcurso,
+    // Cargos
+    allCargos,
     cargos,
+    getCargosByConcurso,
+    getStatsForConcurso,
     loading,
     error,
+    setError,
     stats,
     undoStack,
     lastUpdatedId,
     lastUpdateNotice,
     isRealtimeConnected,
     usingSupabase,
+    // Auth y Roles
     sessionUser,
-    activeConcurso: effectiveActiveConcurso,
-    setActiveConcurso,
+    operadores,
+    operadorActual,
+    userRole,
+    isSuperAdmin,
+    isAdminOrSuper,
+    canOperateConcurso,
+    // Acciones
+    createConcurso,
+    cerrarConcurso,
+    reabrirConcurso,
+    setEstadoConcurso,
+    deleteConcurso,
+    createOperador,
+    updateOperador,
+    aspirantes,
+    aspirantesAll,
+    getAspirantesByConcurso,
+    importAspirantes,
+    clearAspirantes,
+    wallMessages,
+    postWallMessage,
+    deleteWallMessage,
+    customCoords,
+    saveCustomCoord,
+    removeCustomCoord,
     updateCargo,
     undoLastAction,
     batchSaveCargos,
@@ -910,11 +1864,7 @@ export function CargosProvider({ children }) {
     logoutAdmin
   };
 
-  return (
-    <CargosContext.Provider value={value}>
-      {children}
-    </CargosContext.Provider>
-  );
+  return <CargosContext.Provider value={value}>{children}</CargosContext.Provider>;
 }
 
 export function useCargos() {
