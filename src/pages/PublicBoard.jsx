@@ -20,6 +20,8 @@ import {
   List,
   ArrowRightLeft,
   GraduationCap,
+  Briefcase,
+  TrendingUp,
   ArrowUp
 } from 'lucide-react';
 
@@ -73,10 +75,13 @@ export function PublicBoard({ onNavigate }) {
   const filteredCargos = useMemo(() => {
     return cargos.filter((c) => {
       // Filtro de estado / concurso
-      if (selectedEstado === 'traslado') {
-        if (c.concurso_asignacion !== 'traslado' || c.estado === 'disponible') return false;
-      } else if (selectedEstado === 'ingreso') {
-        if (c.concurso_asignacion !== 'ingreso' || c.estado === 'disponible') return false;
+      if (
+        selectedEstado === 'traslado' ||
+        selectedEstado === 'ingreso' ||
+        selectedEstado === 'traslado_directores' ||
+        selectedEstado === 'ascenso_jerarquia'
+      ) {
+        if (c.concurso_asignacion !== selectedEstado || c.estado === 'disponible') return false;
       } else if (selectedEstado !== 'todos' && c.estado !== selectedEstado) {
         return false;
       }
@@ -209,7 +214,7 @@ export function PublicBoard({ onNavigate }) {
         </div>
 
         {/* Tablero de Métricas / Contadores en Vivo */}
-        <StatCounters projectorMode={projectorMode} />
+        <StatCounters projectorMode={projectorMode} showCupoBar={false} />
 
         {/* Barra de Filtros y Búsqueda (En modo proyector se compacta para maximizar visualización) */}
         <div className={`p-3 sm:p-4 rounded-2xl bg-slate-900/80 border border-slate-800 backdrop-blur-md space-y-3 ${
@@ -290,8 +295,17 @@ export function PublicBoard({ onNavigate }) {
               {[
                 { id: 'todos', label: 'Todos', icon: Layers },
                 { id: 'disponible', label: 'Disponibles', icon: CheckCircle2, color: 'text-emerald-400' },
-                { id: 'traslado', label: 'Traslado Definitivo', icon: ArrowRightLeft, color: 'text-sky-400' },
-                { id: 'ingreso', label: 'Ingreso a la Docencia', icon: GraduationCap, color: 'text-purple-400' },
+                ...(activeConcurso === 'traslado_directores' ||
+                activeConcurso === 'ascenso_jerarquia' ||
+                activeConcurso === 'acto_jerarquico'
+                  ? [
+                      { id: 'traslado_directores', label: 'Traslado Directores', icon: Briefcase, color: 'text-rose-400' },
+                      { id: 'ascenso_jerarquia', label: 'Ascenso Jerarquía', icon: TrendingUp, color: 'text-amber-400' }
+                    ]
+                  : [
+                      { id: 'traslado', label: 'Traslado Definitivo', icon: ArrowRightLeft, color: 'text-sky-400' },
+                      { id: 'ingreso', label: 'Ingreso a la Docencia', icon: GraduationCap, color: 'text-purple-400' }
+                    ]),
                 { id: 'reservada', label: 'Con Reserva', icon: UserCheck, color: 'text-rose-400' },
                 { id: 'no_habilitada', label: 'No Habilitadas', icon: Ban, color: 'text-slate-400' }
               ].map((btn) => {

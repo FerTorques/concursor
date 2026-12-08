@@ -2,7 +2,7 @@ import React from 'react';
 import { useCargos } from '../context/CargosContext';
 import { CheckCircle2, ArrowRightLeft, GraduationCap } from 'lucide-react';
 
-export function StatCounters({ projectorMode = false }) {
+export function StatCounters({ projectorMode = false, showCupoBar = true }) {
   const { stats } = useCargos();
 
   const items = [
@@ -20,7 +20,9 @@ export function StatCounters({ projectorMode = false }) {
       count: `${stats.asignadasTraslado} / ${stats.cupoMaximoTraslado}`,
       color: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
       icon: ArrowRightLeft,
-      badgeText: stats.isCupoTrasladoAlcanzado
+      badgeText: !showCupoBar
+        ? 'Cupo máx. 50%'
+        : stats.isCupoTrasladoAlcanzado
         ? '¡Cupo 50% completado!'
         : `Cupo máx. 50% (${stats.cupoRestanteTraslado} restan)`
     },
@@ -71,8 +73,8 @@ export function StatCounters({ projectorMode = false }) {
         })}
       </div>
 
-      {/* Barra de progreso de cupo del 50% de Traslado Definitivo */}
-      {!projectorMode && (
+      {/* Barra de progreso de cupo del 50% de Traslado Definitivo (oculta en vista pública) */}
+      {!projectorMode && showCupoBar && (
         <div className="p-2.5 px-3.5 bg-slate-900/90 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold text-sky-400">Cupo Traslado Definitivo (50% max):</span>
