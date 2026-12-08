@@ -269,26 +269,48 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
             </h1>
 
             <div className="mt-2.5 sm:mt-3">
-              <div
-                className={`inline-flex items-center gap-2.5 sm:gap-3 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl border-2 bg-gradient-to-r from-sky-600/30 via-sky-500/20 to-cyan-500/20 border-sky-400 text-white shadow-lg ${
-                  projectorMode ? 'text-lg sm:text-xl font-extrabold px-5 py-3' : 'text-xs sm:text-base font-extrabold'
-                }`}
-              >
-                <span className="p-1.5 rounded-xl bg-sky-400 text-slate-950 flex-shrink-0 shadow-sm">
-                  <TipoIcon className={projectorMode ? 'w-5 h-5' : 'w-4 h-4'} />
-                </span>
-                <span>
-                  <span className="text-sky-300 font-black uppercase tracking-wider mr-1.5 sm:mr-2">
-                    {reglas.etapas.length > 1 ? 'CONCURSO ACTIVO:' : ''}
-                  </span>
-                  <span className="text-white font-extrabold">
-                    {activeEtapaMeta.label}
-                  </span>
-                  <span className="text-slate-200 font-semibold text-xs sm:text-sm ml-1.5">
-                    {activeEtapaMeta.permiteReservas ? '(Con reservas)' : '(Sin reservas)'}
-                  </span>
-                </span>
-              </div>
+              {(() => {
+                const bannerTheme =
+                  activeEtapaMeta.color === 'purple'
+                    ? {
+                        wrap: 'from-purple-600/30 via-purple-500/20 to-fuchsia-500/20 border-purple-400',
+                        iconBg: 'bg-purple-400 text-slate-950',
+                        label: 'text-purple-300'
+                      }
+                    : activeEtapaMeta.color === 'rose'
+                    ? {
+                        wrap: 'from-rose-600/30 via-rose-500/20 to-pink-500/20 border-rose-400',
+                        iconBg: 'bg-rose-400 text-slate-950',
+                        label: 'text-rose-300'
+                      }
+                    : {
+                        wrap: 'from-sky-600/30 via-sky-500/20 to-cyan-500/20 border-sky-400',
+                        iconBg: 'bg-sky-400 text-slate-950',
+                        label: 'text-sky-300'
+                      };
+                return (
+                  <div
+                    className={`inline-flex items-center gap-2.5 sm:gap-3 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl border-2 bg-gradient-to-r ${bannerTheme.wrap} text-white shadow-lg ${
+                      projectorMode ? 'text-lg sm:text-xl font-extrabold px-5 py-3' : 'text-xs sm:text-base font-extrabold'
+                    }`}
+                  >
+                    <span className={`p-1.5 rounded-xl ${bannerTheme.iconBg} flex-shrink-0 shadow-sm`}>
+                      <TipoIcon className={projectorMode ? 'w-5 h-5' : 'w-4 h-4'} />
+                    </span>
+                    <span>
+                      <span className={`${bannerTheme.label} font-black uppercase tracking-wider mr-1.5 sm:mr-2`}>
+                        {reglas.etapas.length > 1 ? 'CONCURSO ACTIVO:' : ''}
+                      </span>
+                      <span className="text-white font-extrabold">
+                        {activeEtapaMeta.label}
+                      </span>
+                      <span className="text-slate-200 font-semibold text-xs sm:text-sm ml-1.5">
+                        {activeEtapaMeta.permiteReservas ? '(Con reservas)' : '(Sin reservas)'}
+                      </span>
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {targetConcurso?.descripcion && (
@@ -402,7 +424,12 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                       id: et.id,
                       label: et.shortLabel,
                       icon: getTipoIcon(et.id),
-                      color: 'text-sky-400'
+                      color:
+                        et.color === 'purple'
+                          ? 'text-purple-400'
+                          : et.color === 'rose'
+                          ? 'text-rose-400'
+                          : 'text-sky-400'
                     }))
                   : [{ id: 'asignada', label: 'Adjudicadas', icon: TipoIcon, color: 'text-sky-400' }]),
                 ...(reglas.anyEtapaPermiteReservas
@@ -535,11 +562,20 @@ export function PublicBoard({ onNavigate, concursoSlugOrId = null }) {
                         </span>
                       </td>
                       <td className="p-3 whitespace-nowrap">
-                        {cargo.concurso_asignacion ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-950 text-sky-300 border border-sky-500/50">
-                            {getEtapaMeta(cargo.concurso_asignacion).shortLabel}
-                          </span>
-                        ) : (
+                        {cargo.concurso_asignacion ? (() => {
+                          const etapaMeta = getEtapaMeta(cargo.concurso_asignacion);
+                          const pillClass =
+                            etapaMeta.color === 'purple'
+                              ? 'bg-purple-950 text-purple-300 border-purple-500/60'
+                              : etapaMeta.color === 'rose'
+                              ? 'bg-rose-950 text-rose-300 border-rose-500/60'
+                              : 'bg-sky-950 text-sky-300 border-sky-500/50';
+                          return (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border ${pillClass}`}>
+                              {etapaMeta.shortLabel}
+                            </span>
+                          );
+                        })() : (
                           <span className="text-slate-500 font-mono text-[11px]">—</span>
                         )}
                       </td>

@@ -86,7 +86,7 @@ export function StatCounters({
         key: 'ascenso_jerarquia',
         label: 'Ascenso de Jerarquía',
         count: stats.asignadasAscenso || 0,
-        color: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+        color: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
         icon: TrendingUp,
         badgeText: 'Cargos adjudicados en ascenso'
       }

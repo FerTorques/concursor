@@ -71,7 +71,7 @@ export const TIPOS_CONCURSO_FALLBACK = [
     permite_reservas: false,
     tiene_cupo_porcentaje: false,
     cupo_porcentaje: null,
-    color: 'amber',
+    color: 'purple',
     icono: 'trending-up',
     descripcion: 'Concurso para ascenso en la escala jerárquica docente.',
     activo: true
@@ -137,7 +137,7 @@ export function getEtapasForTipo(tipoId) {
         permiteReservas: false,
         tieneCupoPorcentaje: false,
         cupoPorcentaje: null,
-        color: 'amber'
+        color: 'purple'
       }
     ];
   }
@@ -169,7 +169,7 @@ export function getEtapaMeta(etapaId) {
     case 'traslado_directores':
       return { id: 'traslado_directores', label: 'Traslado Directores Titulares', shortLabel: 'Traslado Dir.', color: 'rose', permiteReservas: false };
     case 'ascenso_jerarquia':
-      return { id: 'ascenso_jerarquia', label: 'Ascenso de Jerarquía', shortLabel: 'Ascenso', color: 'amber', permiteReservas: false };
+      return { id: 'ascenso_jerarquia', label: 'Ascenso de Jerarquía', shortLabel: 'Ascenso', color: 'purple', permiteReservas: false };
     default:
       return { id: etapaId || 'traslado', label: 'Adjudicada', shortLabel: 'Adjudicada', color: 'sky', permiteReservas: false };
   }

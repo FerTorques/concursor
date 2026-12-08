@@ -58,15 +58,35 @@ export function CargoCard({
       icon: Sparkles,
       accent: 'border-l-4 border-l-emerald-500'
     },
-    asignada: {
-      card: 'bg-amber-950/40 hover:bg-amber-950/60 border-amber-500/70 text-amber-50 shadow-amber-950/30 shadow-lg ring-1 ring-amber-500/30',
-      badge: concurso_asignacion === 'traslado'
-        ? 'bg-sky-500 text-slate-950 font-black border-sky-400'
-        : 'bg-amber-500 text-slate-950 font-black border-amber-400 animate-pulse-fast',
-      badgeText: 'ADJUDICADA',
-      icon: Clock,
-      accent: concurso_asignacion === 'traslado' ? 'border-l-4 border-l-sky-400' : 'border-l-4 border-l-amber-400'
-    },
+    asignada: (() => {
+      const etapaMeta = concurso_asignacion ? getEtapaMeta(concurso_asignacion) : null;
+      const isPurple = etapaMeta?.color === 'purple';
+      const isSky = etapaMeta?.color === 'sky';
+      const isRose = etapaMeta?.color === 'rose';
+      return {
+        card: isPurple
+          ? 'bg-purple-950/35 hover:bg-purple-950/55 border-purple-500/60 text-purple-50 shadow-purple-950/30 shadow-lg ring-1 ring-purple-500/30'
+          : isRose
+          ? 'bg-rose-950/30 hover:bg-rose-950/50 border-rose-500/60 text-rose-50 shadow-rose-950/30 shadow-lg ring-1 ring-rose-500/25'
+          : 'bg-amber-950/40 hover:bg-amber-950/60 border-amber-500/70 text-amber-50 shadow-amber-950/30 shadow-lg ring-1 ring-amber-500/30',
+        badge: isSky
+          ? 'bg-sky-500 text-slate-950 font-black border-sky-400'
+          : isPurple
+          ? 'bg-purple-500 text-white font-black border-purple-400'
+          : isRose
+          ? 'bg-rose-500 text-white font-black border-rose-400'
+          : 'bg-amber-500 text-slate-950 font-black border-amber-400 animate-pulse-fast',
+        badgeText: 'ADJUDICADA',
+        icon: Clock,
+        accent: isSky
+          ? 'border-l-4 border-l-sky-400'
+          : isPurple
+          ? 'border-l-4 border-l-purple-400'
+          : isRose
+          ? 'border-l-4 border-l-rose-400'
+          : 'border-l-4 border-l-amber-400'
+      };
+    })(),
     reservada: {
       card: 'bg-rose-950/50 hover:bg-rose-950/70 border-rose-500/80 text-rose-50 shadow-rose-950/40 shadow-lg ring-1 ring-rose-500/40',
       badge: 'bg-rose-600 text-white font-black border-rose-400 shadow-md',
