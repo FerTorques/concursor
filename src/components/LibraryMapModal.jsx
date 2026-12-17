@@ -63,10 +63,7 @@ export function LibraryMapModal({ cargo, isOpen, onClose, allowEdit = false }) {
     setIsEditing(true);
   };
 
-  const canModifyCoords =
-    allowEdit &&
-    Boolean(coordKey) &&
-    (!coords || coords.source === 'localidad' || coords.source === 'custom');
+  const canModifyCoords = allowEdit && Boolean(coordKey);
 
   const viewLat = isEditing && Number.isFinite(Number(latInput)) && latInput !== ''
     ? Number(latInput)
@@ -277,7 +274,7 @@ export function LibraryMapModal({ cargo, isOpen, onClose, allowEdit = false }) {
                       className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 hover:text-rose-300 transition-colors"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      Restaurar aproximado
+                      Restaurar original
                     </button>
                   )}
                 </div>
@@ -365,7 +362,7 @@ export function LibraryMapModal({ cargo, isOpen, onClose, allowEdit = false }) {
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors"
                     >
                       <Edit3 className="w-3 h-3" />
-                      {coords.source === 'custom' ? 'Editar coordenadas' : 'Agregar coordenadas exactas'}
+                      {coords.source === 'localidad' ? 'Agregar coordenadas exactas' : 'Editar coordenadas'}
                     </button>
                   )}
                 </div>
